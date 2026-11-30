@@ -112,7 +112,10 @@ import {
   makeWaitInboxActivityTool,
   type InboxContent,
 } from "./agent/inbox.js";
-import { buildSessionEvent } from "./session/format.js";
+import {
+  buildSessionCompactionRecord,
+  buildSessionEvent,
+} from "./session/format.js";
 import type { PendingChildSnapshot } from "./session.js";
 import type { RetryPolicy } from "./llm/retry.js";
 import {
@@ -123,7 +126,9 @@ import { runAgentLoop } from "./agent/run-loop.js";
 import {
   compactMessages,
   compactMessagesBudget,
+  compactMessagesBudgetWithSummary,
   compactMessagesWithSummary,
+  previewCompactWithSummary,
 } from "./agent/compact.js";
 import {
   injectRetainedContext,
@@ -223,6 +228,22 @@ export interface AgentOptions {
    * spend). Default: no cap.
    */
   maxCostUsd?: number;
+  /**
+   * Soft cost warn threshold (USD). Defaults to
+   * `0.8 * maxCostUsd` when a ceiling is set. Emits a
+   * one-shot `cost_snapshot` with `level: "warn"`; does
+   * not abort. Explicit `0` disables the warn band.
+   */
+  warnAtUsd?: number;
+  /**
+   * Auto-compact when estimated transcript tokens exceed
+   * this value. Default **100_000**. Pass **0** to disable.
+   */
+  autoCompactThresholdTokens?: number;
+  /**
+   * Keep-target for auto `compactWithBudget` (default **60_000**).
+   */
+  autoCompactKeepTokens?: number;
   /**
    * F9.1: per-call approval handler. When a hook returns
    * `kind: "ask"`, the agent loop pauses and calls this
@@ -348,6 +369,29 @@ export interface AgentOptions {
    */
   guardian?: import("./guardian/types.js").GuardianReviewer;
   /**
+   * When true, run the verifier cascade after each successful
+   * `run()` turn (rules-first; LLM when `verifyLlmModel` set).
+   * Also enabled when `ENVOY_VERIFY_AFTER_TURN=1`.
+   */
+  verifyAfterTurn?: boolean;
+  /** Rules for post-turn verify. Default: `DEFAULT_RULES`. */
+  verifierRules?: ReadonlyArray<import("./verifier/types.js").VerifierRule>;
+  /** Optional cheaper model for §12.3 LLM escalation. */
+  verifyLlmModel?: ModelAdapter;
+  /** Cap post-turn verifies per session (peer-style budget). */
+  verifyBudget?: import("./verifier/budget.js").VerifySessionBudget;
+  /** Criticality for cascade cross-source step. */
+  verifyCriticality?: "low" | "medium" | "high";
+  /** Cross-verify fn for high-criticality cascade. */
+  verifyCross?: import("./verifier/cascade.js").CrossVerifyFn;
+  /** Human escalation hook when cascade remains disputed/partial. */
+  onVerifyEscalate?: (combined: import("./types.js").Verdict) => void;
+  /**
+   * Journal for post-turn fail/partial/disputed verdicts
+   * (feeds self-evolve hypothesize).
+   */
+  verifyFailureJournal?: import("./verifier/failure-journal.js").VerifyFailureJournal;
+  /**
    * Gap 6 — register opt-in `run_code` (node:vm + tools.invoke). Default false.
    */
   enableRunCode?: boolean;
@@ -439,17 +483,11 @@ export interface AgentOptions {
    */
   approval?: import("./types.js").AskForApproval;
   /**
-   * T3.3: MCP client registry. When provided, the
-   * agent collects the registered clients' tools
-   * (prefixed `mcp__<server>__<tool>`) and exposes
-   * them to the model. The registry owns the
-   * clients' lifecycles; `agent.close()` (when
-   * added in a future chunk) will call
-   * `registry.closeAll()`. v0: the host injects a
-   * pre-populated registry; the stdio transport
-   * (that would populate it from `[mcp_servers]`
-   * in the TOML config) lands in a follow-up
-   * sub-chunk.
+   * T3.3: MCP client registry. Prefer registering tools
+   * with `registerMcpTools` (CLI does). If only
+   * `mcpClients` is set, the run loop auto-bridges once
+   * into ToolRegistry. Unregistered `mcp__*` calls are
+   * refused. The registry owns client lifecycles.
    */
   mcpClients?: import("./mcp/index.js").McpClientRegistry;
   /**
@@ -467,6 +505,14 @@ export interface AgentOptions {
    * Memory store for per-turn memory-index injection.
    */
   memoryStore?: import("./memories/store.js").MemoryStore;
+  /**
+   * When true (default if `memoryStore` is set), hosts may run
+   * `consolidateMemories` at session end. Set false or
+   * `ENVOY_MEMORY_CONSOLIDATE=0` to skip.
+   */
+  consolidateMemoriesOnEnd?: boolean;
+  /** Optional spill store — purged for this session on retire/close. */
+  spillStore?: import("./spill/store.js").SpillStore;
   /**
    * Skill registry for per-turn skill-catalog injection.
    */
@@ -613,12 +659,19 @@ export interface AgentResult {
     inputTokens: number;
     outputTokens: number;
     costUsd: number;
+    cacheReadTokens?: number;
   };
   /**
    * Optional follow-up suggestions and deferred tasks recorded via
    * `suggest_follow_ups` during this turn.
    */
   turnHints?: TurnHints;
+  /**
+   * Post-turn verifier combined verdict (§12). Prediction only —
+   * never substitutes for tool evidence. Present when
+   * `verifyAfterTurn` is enabled on the Agent.
+   */
+  verdict?: import("./types.js").Verdict;
 }
 
 export class Agent {
@@ -679,6 +732,15 @@ export class Agent {
   costTracker: CostTracker;
   /** @internal F7.5: cost ceiling; when exceeded, the agent aborts. */
   maxCostUsd: number | undefined;
+  /** @internal Soft warn threshold (USD); see AgentOptions.warnAtUsd. */
+  warnAtUsd: number | undefined;
+  /**
+   * @internal Auto-compact when estimated tokens exceed this.
+   * `0` disables. Default 100_000.
+   */
+  autoCompactThresholdTokens: number;
+  /** @internal Keep-target for auto budget compact. Default 60_000. */
+  autoCompactKeepTokens: number;
   /** @internal F9.1: per-call approval handler. */
   askHandler: AskHandler | undefined;
   /** @internal F9.2: LSP manager (when provided, the 4 LSP tools are registered). */
@@ -694,15 +756,17 @@ export class Agent {
    *  tool consults it on every call. */
   fanOutRegistry: FanOutRegistry | undefined;
   /**
-   * T3.3: MCP client registry. When set, the
-   * `mcp__<server>__<tool>` calls in the model's
-   * response are routed to the matching client.
-   * The host injects the registry via
-   * `AgentOptions.mcpClients`; the stdio transport
-   * (which would populate it from the TOML config)
-   * lands in a follow-up sub-chunk.
+   * T3.3: MCP client registry. Hosts typically call
+   * `registerMcpTools` before constructing the Agent
+   * (CLI does). When tools are missing, the run loop
+   * auto-bridges once so SDK callers that only set
+   * `mcpClients` still get governed `mcp__*` tools.
    */
   mcpClients: import("./mcp/index.js").McpClientRegistry | undefined;
+  /** @internal True after the once-per-agent MCP bridge attempt. */
+  mcpToolsBridgeEnsured: boolean;
+  /** @internal True after Setup/SessionStart have been fired once. */
+  startupHooksFired: boolean;
   /** @internal Phase C: dispose background jobs on abort. */
   jobRegistry: import("./jobs/types.js").JobRegistry | undefined;
   /** @internal Phase C: close owned terminals on abort. */
@@ -711,6 +775,27 @@ export class Agent {
     | undefined;
   /** @internal Per-turn memory index injection. */
   memoryStore: import("./memories/store.js").MemoryStore | undefined;
+  /**
+   * When true, session-end hosts should call consolidateMemories.
+   * Default true when a memoryStore is configured.
+   */
+  consolidateMemoriesOnEnd: boolean;
+  /** @internal True after one successful/attempted end consolidation. */
+  memoriesConsolidated: boolean;
+  /**
+   * Citation keys already injected this session (avoid re-loading
+   * the same `[memory:…]` body every turn).
+   */
+  injectedCitationKeys: Set<string>;
+  /**
+   * Lightweight lifecycle phase (not a full Session FSM).
+   * Hosts may observe `compacting` for UI; correctness uses hooks.
+   */
+  lifecyclePhase: "active" | "compacting" | "closing";
+  /** Last compaction quality score (0..1), when a summary ran. */
+  lastCompactionScore: number | undefined;
+  /** Optional spill store for session-end purge. */
+  spillStore: import("./spill/store.js").SpillStore | undefined;
   /** @internal Per-turn skill catalog injection. */
   skills: import("./skills/registry.js").SkillRegistry | undefined;
   /** @internal Digest of last injected skill catalog (KV-cache stable). */
@@ -761,6 +846,30 @@ export class Agent {
   workBudgetRemaining: number | undefined;
   /** @internal Gap 9 Guardian reviewer. */
   guardian: GuardianReviewer;
+  /** @internal Post-turn verifier cascade (§12). */
+  verifyAfterTurn: boolean;
+  /** @internal */
+  verifierRules:
+    | ReadonlyArray<import("./verifier/types.js").VerifierRule>
+    | undefined;
+  /** @internal */
+  verifyLlmModel: ModelAdapter | undefined;
+  /** @internal */
+  verifyBudget:
+    | import("./verifier/budget.js").VerifySessionBudget
+    | undefined;
+  /** @internal */
+  verifyCriticality: "low" | "medium" | "high" | undefined;
+  /** @internal */
+  verifyCross: import("./verifier/cascade.js").CrossVerifyFn | undefined;
+  /** @internal */
+  onVerifyEscalate:
+    | ((combined: import("./types.js").Verdict) => void)
+    | undefined;
+  /** @internal */
+  verifyFailureJournal:
+    | import("./verifier/failure-journal.js").VerifyFailureJournal
+    | undefined;
   /** @internal Gap 8 team job board (optional). */
   teamJobRegistry:
     | import("./protocol/team-job-board.js").TeamJobRegistry
@@ -915,6 +1024,24 @@ export class Agent {
       options.maxCostUsd !== undefined && options.maxCostUsd > 0
         ? options.maxCostUsd
         : undefined;
+    if (options.warnAtUsd === 0) {
+      this.warnAtUsd = undefined;
+    } else if (options.warnAtUsd !== undefined && options.warnAtUsd > 0) {
+      this.warnAtUsd = options.warnAtUsd;
+    } else if (this.maxCostUsd !== undefined) {
+      this.warnAtUsd = this.maxCostUsd * 0.8;
+    } else {
+      this.warnAtUsd = undefined;
+    }
+    this.autoCompactThresholdTokens =
+      options.autoCompactThresholdTokens !== undefined
+        ? Math.max(0, Math.floor(options.autoCompactThresholdTokens))
+        : 100_000;
+    this.autoCompactKeepTokens =
+      options.autoCompactKeepTokens !== undefined &&
+      options.autoCompactKeepTokens > 0
+        ? Math.floor(options.autoCompactKeepTokens)
+        : 60_000;
     this.askHandler = options.askHandler;
     // Phase A / Item 5 (self-review): the shim is NOT
     // installed at this point — the explicit handler
@@ -929,9 +1056,19 @@ export class Agent {
     this.subagentBackgroundMode = options.subagentBackgroundMode ?? "one-shot";
     this.fanOutRegistry = options.fanOutRegistry;
     this.mcpClients = options.mcpClients;
+    this.mcpToolsBridgeEnsured = false;
+    this.startupHooksFired = false;
     this.jobRegistry = options.jobRegistry;
     this.terminalService = options.terminalService;
     this.memoryStore = options.memoryStore;
+    this.consolidateMemoriesOnEnd =
+      options.consolidateMemoriesOnEnd ??
+      (options.memoryStore !== undefined);
+    this.memoriesConsolidated = false;
+    this.injectedCitationKeys = new Set();
+    this.lifecyclePhase = "active";
+    this.lastCompactionScore = undefined;
+    this.spillStore = options.spillStore;
     this.skills = options.skills;
     this.skillCatalogDigest = undefined;
     this.shellEnvironmentPolicy = options.shellEnvironmentPolicy;
@@ -948,6 +1085,29 @@ export class Agent {
         ? Math.max(0, Math.floor(options.workBudget))
         : undefined;
     this.guardian = options.guardian ?? NullGuardian;
+    this.verifyAfterTurn =
+      options.verifyAfterTurn === true ||
+      process.env["ENVOY_VERIFY_AFTER_TURN"] === "1";
+    this.verifierRules = options.verifierRules;
+    this.verifyLlmModel = options.verifyLlmModel;
+    this.verifyBudget = options.verifyBudget;
+    // Tie verify admission to remaining session USD when a ceiling is set.
+    if (this.verifyBudget !== undefined && this.maxCostUsd !== undefined) {
+      const floorRaw = process.env["ENVOY_VERIFY_MIN_REMAINING_USD"];
+      let floor = 0.01;
+      if (floorRaw !== undefined && floorRaw.length > 0) {
+        const parsed = Number(floorRaw);
+        if (Number.isFinite(parsed) && parsed >= 0) floor = parsed;
+      }
+      this.verifyBudget.setSpendGate(
+        floor,
+        () => this.maxCostUsd! - this.costTracker.total().costUsd,
+      );
+    }
+    this.verifyCriticality = options.verifyCriticality;
+    this.verifyCross = options.verifyCross;
+    this.onVerifyEscalate = options.onVerifyEscalate;
+    this.verifyFailureJournal = options.verifyFailureJournal;
     this.teamJobRegistry = options.teamJobRegistry;
     this.deferredGrants = createDeferredGrantStore();
     this.codeModeGrants = createInMemoryCodeModeGrantStore();
@@ -995,6 +1155,9 @@ export class Agent {
     this.toolOutputSink = undefined;
     this.actionJournal = new ActionJournal();
     this.retainedContext = new RetainedContextStore();
+    if (this.session.metadata.retainedContext !== undefined) {
+      this.retainedContext.loadSnapshot(this.session.metadata.retainedContext);
+    }
     this.turnHints = emptyTurnHints();
     this.tools.register(
       makeSuggestFollowUpsTool({
@@ -1170,6 +1333,14 @@ export class Agent {
                 jobId: info.jobId,
               }),
             );
+            this.emit({
+              kind: "orchestration",
+              ts: new Date().toISOString(),
+              phase: "subagent_settle",
+              agentId: info.agentId,
+              jobId: info.jobId,
+              status: info.result.status,
+            });
             this.#syncPendingChildren();
             this.enqueueSettlementNotice(formatSettlementNotice(info));
           },
@@ -1195,6 +1366,7 @@ export class Agent {
           ...(this.jobRegistry !== undefined
             ? { jobs: this.jobRegistry }
             : {}),
+          callerSessionId: this.session.id,
           getPendingChildren: () =>
             this.session.getPendingChildren?.() ??
             this.session.metadata.pendingChildren ??
@@ -1245,10 +1417,16 @@ export class Agent {
     this.permissionPresetName = options.permissionPreset;
     this.sandboxExecutor = options.sandboxExecutor;
     this.execWorld = options.execWorld;
-    // Cost tracker. v0 defaults to "local" (which has $0 pricing);
-    // F7.2+ adapters set the model name in their ModelResponse, so
-    // cost is attributed per-response rather than per-construction.
-    this.costTracker = new CostTracker({ model: "local" });
+    // Cost tracker. Prefer the host's model hint when known so
+    // pre-call spend admission prices correctly before the first
+    // response. Otherwise "local" ($0) until addUsage sees a model.
+    this.costTracker = new CostTracker({
+      model: this.decisionIncumbentModel ?? "local",
+      ...(this.warnAtUsd !== undefined ? { warnAtUsd: this.warnAtUsd } : {}),
+      ...(this.maxCostUsd !== undefined
+        ? { ceilingUsd: this.maxCostUsd }
+        : {}),
+    });
     // T2.3: build the ToolExecutor. The context captures
     // live references to the agent's state; methods on the
     // executor (executeMany, execute) read them at call
@@ -1300,7 +1478,9 @@ export class Agent {
       guardian: this.guardian,
       isToolVisibleToModel: (tool) => this.isToolVisibleToModel(tool),
       meshSubmitter: this.meshSubmitter,
-      mcpClients: this.mcpClients,
+      ...(this.fanOutRegistry !== undefined
+        ? { fanOutRegistry: this.fanOutRegistry }
+        : {}),
       ...(this.execWorld !== undefined ? { execWorld: this.execWorld } : {}),
       // The agent's `emit` wraps the tracer with the
       // `subagentOf` tag. We pass the bound method
@@ -1363,17 +1543,73 @@ export class Agent {
   }
 
   /**
-   * Fire `PostCompact` and (for `PreCompact`'s `add-context`) inject the
-   * hook's contribution as durable transcript context.
+   * Append PreCompact `add-context` (if any) and fire `PostCompact`.
    */
-  async #postCompact(messagesBefore: number, summarized: boolean): Promise<void> {
+  async #postCompact(
+    messagesBefore: number,
+    summarized: boolean,
+    preContext = "",
+    score?: number,
+    strategy: import("./session/format.js").CompactionStrategy = summarized
+      ? "summary"
+      : "drop",
+  ): Promise<void> {
+    if (preContext.length > 0) {
+      this.session.appendMessage("user", [
+        { type: "text", text: preContext },
+      ]);
+    }
+    this.#syncRetainedToSession();
+    const after = this.session.messages.length;
+    const droppedCount = Math.max(0, messagesBefore - after);
+    // Prefer explicit score; else the value set by summarizeDroppedMessages.
+    const effectiveScore = score ?? this.lastCompactionScore;
+    if (effectiveScore !== undefined) this.lastCompactionScore = effectiveScore;
+    // Legacy string event (still useful for grepping older tooling).
+    this.session.recordEvent?.(
+      buildSessionEvent("compact", {
+        detail:
+          `phase=done:summarized=${summarized}:` +
+          `before=${messagesBefore}:after=${after}:dropped=${droppedCount}` +
+          (effectiveScore !== undefined
+            ? `:score=${effectiveScore.toFixed(3)}`
+            : ""),
+      }),
+    );
+    // v3 typed forensic record.
+    this.session.recordCompaction?.(
+      buildSessionCompactionRecord({
+        strategy,
+        beforeMessages: messagesBefore,
+        afterMessages: after,
+        droppedCount,
+        summarized,
+        ...(effectiveScore !== undefined ? { score: effectiveScore } : {}),
+      }),
+    );
     await firePostCompact(this.hooks, {
       sessionId: this.session.id,
       messagesBefore,
-      messagesAfter: this.session.messages.length,
-      droppedCount: Math.max(0, messagesBefore - this.session.messages.length),
+      messagesAfter: after,
+      droppedCount,
       summarized,
     });
+    this.lifecyclePhase = "active";
+  }
+
+  /** Enter compacting phase (lightweight FSM for hosts/UI). */
+  #beginCompacting(): void {
+    this.lifecyclePhase = "compacting";
+  }
+
+  /** Persist retained fragments into session metadata for `--resume`. */
+  #syncRetainedToSession(): void {
+    const snap = this.retainedContext.toSnapshot();
+    if (snap.length === 0) {
+      delete this.session.metadata.retainedContext;
+    } else {
+      this.session.metadata.retainedContext = snap;
+    }
   }
 
   /** Identity of the running turn, or `undefined` when idle. */
@@ -1682,7 +1918,11 @@ export class Agent {
 
   /** Gap 1 — mirror listSubagents into session.metadata.pendingChildren. */
   #syncPendingChildren(): void {
-    const list = this.meshSubmitter?.listSubagents?.() ?? [];
+    const ownerId = this.session.id;
+    const list = (this.meshSubmitter?.listSubagents?.() ?? []).filter(
+      (r) =>
+        r.ownerSessionId === undefined || r.ownerSessionId === ownerId,
+    );
     const children: PendingChildSnapshot[] = list.map((r) => ({
       sessionId: r.sessionId,
       objective: r.objective,
@@ -1746,6 +1986,14 @@ export class Agent {
         ...(info.jobId !== undefined ? { jobId: info.jobId } : {}),
       }),
     );
+    this.emit({
+      kind: "orchestration",
+      ts: new Date().toISOString(),
+      phase: "subagent_spawn",
+      detail: info.objective.slice(0, 120),
+      agentId: info.sessionId,
+      ...(info.jobId !== undefined ? { jobId: info.jobId } : {}),
+    });
     this.#syncPendingChildren();
   }
 
@@ -1905,11 +2153,9 @@ export class Agent {
    * hooks). The swap is just a field replacement; no other
    * state depends on the model's identity.
    *
-   * **Cost tracking:** the cost tracker is keyed by the
-   * `response.model` field that each adapter populates, NOT
-   * by the adapter's identity. So a model swap doesn't
-   * require touching the cost tracker — the next response
-   * carries the new model's name.
+   * **Cost tracking:** when `hint.model` is set, the cost
+   * tracker updates immediately so pre-call spend admission
+   * prices the next request correctly before any response.
    */
   setModel(
     model: ModelAdapter,
@@ -1925,6 +2171,7 @@ export class Agent {
     }
     if (hint?.model !== undefined) {
       this.decisionIncumbentModel = hint.model;
+      this.costTracker.setModel(hint.model);
     }
   }
 
@@ -1946,7 +2193,71 @@ export class Agent {
     }
     if (hint?.model !== undefined) {
       this.decisionIncumbentModel = hint.model;
+      this.costTracker.setModel(hint.model);
     }
+  }
+
+  /**
+   * Once per agent: if `mcpClients` is set and no `mcp__*` tools
+   * are in the registry yet, bridge them (SDK-friendly path).
+   * CLI hosts that already called `registerMcpTools` are no-ops.
+   * @internal
+   */
+  async ensureMcpToolsBridged(): Promise<void> {
+    if (this.mcpToolsBridgeEnsured) return;
+    this.mcpToolsBridgeEnsured = true;
+    if (this.mcpClients === undefined) return;
+    const { MCP_TOOL_PREFIX, registerMcpTools } = await import(
+      "./mcp/index.js"
+    );
+    const already = this.tools
+      .list()
+      .some((t) => t.name.startsWith(MCP_TOOL_PREFIX));
+    if (already) return;
+    await registerMcpTools(this.tools, this.mcpClients, {
+      deferred: this.toolSearchEnabled,
+    });
+  }
+
+  /**
+   * Once per logical session: fire Setup + SessionStart.
+   * - Fresh empty transcript → fire hooks and append `add-context`.
+   * - Resume / non-empty transcript → skip firing (no side effects / dupes).
+   * - `block` leaves the latch unset so a later `run()` retries Setup.
+   * Reset by {@link newSession} / {@link clearSession}.
+   * @internal
+   */
+  async ensureStartupHooks(): Promise<{ blocked: string | undefined }> {
+    if (this.startupHooksFired) return { blocked: undefined };
+
+    const hasNonSystem = this.session.messages.some((m) => m.role !== "system");
+    // Resume / continued transcript: do not re-fire Setup/SessionStart.
+    if (hasNonSystem) {
+      this.startupHooksFired = true;
+      return { blocked: undefined };
+    }
+
+    const { collectStartupHookContexts } = await import(
+      "./hooks/lifecycle.js"
+    );
+    const startup = await collectStartupHookContexts(this.hooks, {
+      cwd: this.cwd,
+      sessionId: this.session.id,
+      ...(this.decisionIncumbentModel !== undefined
+        ? { model: this.decisionIncumbentModel }
+        : {}),
+    });
+    if (startup.blocked !== undefined) {
+      // Leave latch unset so the next run() can retry a blocking Setup.
+      return { blocked: startup.blocked };
+    }
+    this.startupHooksFired = true;
+    for (const context of startup.contexts) {
+      this.session.appendMessage("user", [
+        { type: "text", text: context },
+      ]);
+    }
+    return { blocked: undefined };
   }
 
   /**
@@ -2230,6 +2541,7 @@ export class Agent {
    */
   clearSession(): void {
     this.session.clear();
+    this.startupHooksFired = false;
   }
 
   /**
@@ -2247,19 +2559,43 @@ export class Agent {
    * uses this when the transcript gets long. The host
    * (Tauri app) can also wire it to a manual button.
    */
-  compact(keep: number): void {
-    const next = compactMessages(this.session.messages, keep);
+  async compact(keep: number): Promise<void> {
+    const messagesBefore = this.session.messages.length;
+    const preview = compactMessages(this.session.messages, keep);
     // No-op when there was nothing to drop (the function returns
     // the same transcript unchanged).
-    if (next.length === this.session.messages.length) return;
+    if (preview.length === messagesBefore) return;
+    const droppedCount = messagesBefore - preview.length;
+    this.#beginCompacting();
+    const pre = await firePreCompact(this.hooks, {
+      sessionId: this.session.id,
+      keep,
+      messagesBefore,
+      droppedCount,
+    });
+    if (pre.blocked !== undefined) {
+      this.lifecyclePhase = "active";
+      throw new Error(`compaction refused by PreCompact hook: ${pre.blocked}`);
+    }
+    // Recompute after the async hook — transcript may have changed.
+    const next = compactMessages(this.session.messages, keep);
+    if (next.length === this.session.messages.length) {
+      // Nothing left to drop; still close PreCompact with PostCompact.
+      await this.#postCompact(messagesBefore, false, pre.context, undefined, "drop");
+      return;
+    }
     this.replaceTranscript(injectRetainedContext(next, this.retainedContext));
+    await this.flushSession();
+    await this.#postCompact(messagesBefore, false, pre.context, undefined, "drop");
   }
 
   /**
    * R4.2 — record a fact / user answer that must survive compaction.
    */
   retainContext(options: AddRetainedOptions): RetainedFragment {
-    return this.retainedContext.add(options);
+    const frag = this.retainedContext.add(options);
+    this.#syncRetainedToSession();
+    return frag;
   }
 
   /** R4.2 — current retained fragments. */
@@ -2270,6 +2606,44 @@ export class Agent {
   /** R4.2 — clear retained fragments. */
   clearRetainedContext(): void {
     this.retainedContext.clear();
+    this.#syncRetainedToSession();
+  }
+
+  /**
+   * Promote retained fragment(s) into the durable MemoryStore.
+   * Cross-session Persistence: retained facts become `[memory:…]` files.
+   */
+  async promoteRetainedToMemory(opts?: {
+    /** Promote only this retained id; default = all. */
+    id?: string;
+    /** Name prefix for generated memory files. Default `retained`. */
+    namePrefix?: string;
+  }): Promise<{ promoted: string[] }> {
+    if (this.memoryStore === undefined) {
+      throw new Error("no memory store configured");
+    }
+    const prefix = opts?.namePrefix ?? "retained";
+    const items = this.retainedContext.list().filter((f) =>
+      opts?.id !== undefined ? f.id === opts.id : true,
+    );
+    const promoted: string[] = [];
+    for (const f of items) {
+      const slug = f.id
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 40);
+      const name = `${prefix}-${slug || "note"}`.slice(0, 64);
+      await this.memoryStore.write({
+        name,
+        title: `Retained (${f.kind})`,
+        tags: ["retained", f.kind],
+        created: f.createdAt.slice(0, 10),
+        body: f.text,
+      });
+      promoted.push(name);
+    }
+    return { promoted };
   }
 
   /**
@@ -2335,17 +2709,13 @@ export class Agent {
    */
   compactAsync(keep = 20): Promise<void> {
     return this.whenIdle().then(async () => {
-      const before = this.session.messages.length;
-      const next = compactMessages(this.session.messages, keep);
-      if (next.length === before) return;
-      this.replaceTranscript(injectRetainedContext(next, this.retainedContext));
-      await this.flushSession();
+      await this.compact(keep);
       this.session.recordEvent?.(
         buildSessionEvent("compact", {
-          detail: `async:keep=${keep}:dropped=${before - next.length}:before=${before}`,
+          detail: `async:keep=${keep}`,
         }),
       );
-      await this.#postCompact(before, true);
+      await this.flushSession();
     });
   }
 
@@ -2354,15 +2724,21 @@ export class Agent {
     summarize: (dropped: ReadonlyArray<import("./tools/index.js").Message>) => Promise<string>,
   ): Promise<void> {
     const messagesBefore = this.session.messages.length;
+    const preview = previewCompactWithSummary(this.session.messages, keep);
+    // Skip PreCompact entirely when there is nothing to drop.
+    if (preview.droppedCount === 0) return;
+
+    this.#beginCompacting();
     const pre = await firePreCompact(this.hooks, {
       sessionId: this.session.id,
       keep,
       messagesBefore,
-      droppedCount: Math.max(0, messagesBefore - keep),
+      droppedCount: preview.droppedCount,
     });
     // A `PreCompact` hook may refuse the compaction outright (e.g. a
     // project rule that says "never drop the design discussion").
     if (pre.blocked !== undefined) {
+      this.lifecyclePhase = "active";
       throw new Error(`compaction refused by PreCompact hook: ${pre.blocked}`);
     }
 
@@ -2372,18 +2748,40 @@ export class Agent {
     // surfaces why. Silently dropping the oldest context with no
     // replacement was a real context-loss bug.
     if (refusedReason !== undefined) {
+      // PreCompact already ran — close the pair without mutating history
+      // or injecting "survive compaction" context (compaction did not run).
+      await firePostCompact(this.hooks, {
+        sessionId: this.session.id,
+        messagesBefore,
+        messagesAfter: this.session.messages.length,
+        droppedCount: 0,
+        summarized: false,
+      });
+      this.lifecyclePhase = "active";
       throw new Error(`compaction refused: ${refusedReason}`);
     }
-    // No-op when there was nothing to drop (the function returns
-    // the same transcript unchanged). Note: message COUNT is not a
-    // reliable no-op signal — a one-for-one summary insertion keeps
-    // the count equal while changing content.
-    if (droppedCount === 0) return;
+    // No-op when there was nothing to drop after the await (race).
+    if (droppedCount === 0) {
+      await this.#postCompact(
+        messagesBefore,
+        false,
+        pre.context,
+        undefined,
+        "summary",
+      );
+      return;
+    }
     this.replaceTranscript(injectRetainedContext(next, this.retainedContext));
     // The swap is atomic; make it durable before reporting success so a
     // crash right after `/compact` cannot silently revert the compaction.
     await this.flushSession();
-    await this.#postCompact(messagesBefore, true);
+    await this.#postCompact(
+      messagesBefore,
+      true,
+      pre.context,
+      undefined,
+      "summary",
+    );
   }
 
   /**
@@ -2411,17 +2809,104 @@ export class Agent {
    *   underlying math. `droppedCount` is also returned for
    *   parity with the other compact variants.
    */
-  compactWithBudget(budget: number): {
+  async compactWithBudget(
+    budget: number,
+    summarize?: (
+      dropped: ReadonlyArray<import("./tools/index.js").Message>,
+    ) => Promise<string>,
+  ): Promise<{
     totalTokensAfter: number;
     overBudget: boolean;
     droppedCount: number;
-  } {
+  }> {
+    const messagesBefore = this.session.messages.length;
+    const preview = compactMessagesBudget(this.session.messages, budget);
+    if (preview.droppedCount === 0) {
+      return {
+        totalTokensAfter: preview.totalTokensAfter,
+        overBudget: preview.overBudget,
+        droppedCount: 0,
+      };
+    }
+    this.#beginCompacting();
+    const pre = await firePreCompact(this.hooks, {
+      sessionId: this.session.id,
+      keep: Math.max(0, messagesBefore - preview.droppedCount),
+      messagesBefore,
+      droppedCount: preview.droppedCount,
+    });
+    if (pre.blocked !== undefined) {
+      this.lifecyclePhase = "active";
+      throw new Error(`compaction refused by PreCompact hook: ${pre.blocked}`);
+    }
+
+    if (summarize !== undefined) {
+      const {
+        messages: next,
+        totalTokensAfter,
+        overBudget,
+        droppedCount,
+        refusedReason,
+      } = await compactMessagesBudgetWithSummary(
+        this.session.messages,
+        budget,
+        summarize,
+      );
+      if (refusedReason !== undefined) {
+        await firePostCompact(this.hooks, {
+          sessionId: this.session.id,
+          messagesBefore,
+          messagesAfter: this.session.messages.length,
+          droppedCount: 0,
+          summarized: false,
+        });
+        this.lifecyclePhase = "active";
+        throw new Error(`compaction refused: ${refusedReason}`);
+      }
+      if (droppedCount === 0) {
+        await this.#postCompact(
+          messagesBefore,
+          false,
+          pre.context,
+          undefined,
+          "budget+summary",
+        );
+        return { totalTokensAfter, overBudget, droppedCount };
+      }
+      this.replaceTranscript(injectRetainedContext(next, this.retainedContext));
+      await this.flushSession();
+      await this.#postCompact(
+        messagesBefore,
+        true,
+        pre.context,
+        undefined,
+        "budget+summary",
+      );
+      return { totalTokensAfter, overBudget, droppedCount };
+    }
+
     const { messages: next, totalTokensAfter, overBudget, droppedCount } =
       compactMessagesBudget(this.session.messages, budget);
     if (droppedCount === 0) {
+      // PreCompact already ran — close the pair even if nothing dropped.
+      await this.#postCompact(
+        messagesBefore,
+        false,
+        pre.context,
+        undefined,
+        "budget",
+      );
       return { totalTokensAfter, overBudget, droppedCount };
     }
     this.replaceTranscript(injectRetainedContext(next, this.retainedContext));
+    await this.flushSession();
+    await this.#postCompact(
+      messagesBefore,
+      false,
+      pre.context,
+      undefined,
+      "budget",
+    );
     return { totalTokensAfter, overBudget, droppedCount };
   }
 
@@ -2448,13 +2933,23 @@ export class Agent {
       startedAt: new Date().toISOString(),
       title: "repl",
     });
+    this.startupHooksFired = false;
+    this.injectedCitationKeys.clear();
+    this.memoriesConsolidated = false;
+    this.lifecyclePhase = "active";
+    this.lastCompactionScore = undefined;
   }
 
   /**
    * F17.2: snapshot of the cost tracker's current totals.
    * Used by `/cost` to print accumulated spend + tokens.
    */
-  getCost(): { costUsd: number; inputTokens: number; outputTokens: number } {
+  getCost(): {
+    costUsd: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+  } {
     return this.costTracker.total();
   }
 
@@ -2572,7 +3067,41 @@ export class Agent {
     if (!this.#settlementFollowupRunning && !this.#inboxWakeRunning) {
       this.#settlementWakeCount = 0;
     }
-    return runAgentLoop(this, prompt);
+    const result = await runAgentLoop(this, prompt);
+    if (this.verifyAfterTurn && result.stopReason !== "aborted") {
+      const { verifyAfterTurn, objectiveFromPrompt } = await import(
+        "./verifier/post-turn.js"
+      );
+      const llmModel =
+        this.verifyLlmModel ??
+        (process.env["ENVOY_VERIFY_LLM"] === "1" ? this.model : undefined);
+      await verifyAfterTurn({
+        result,
+        objective: objectiveFromPrompt(prompt),
+        ...(this.verifierRules !== undefined
+          ? { rules: this.verifierRules }
+          : {}),
+        ...(llmModel !== undefined ? { llmModel } : {}),
+        ...(this.verifyCross !== undefined
+          ? { cross: this.verifyCross }
+          : {}),
+        ...(this.verifyCriticality !== undefined
+          ? { criticality: this.verifyCriticality }
+          : {}),
+        ...(this.verifyBudget !== undefined
+          ? { budget: this.verifyBudget }
+          : {}),
+        session: this.session,
+        tracer: this.tracer,
+        ...(this.onVerifyEscalate !== undefined
+          ? { onEscalate: this.onVerifyEscalate }
+          : {}),
+        ...(this.verifyFailureJournal !== undefined
+          ? { failureJournal: this.verifyFailureJournal }
+          : {}),
+      });
+    }
+    return result;
   }
 
   /**
@@ -2638,6 +3167,9 @@ export class Agent {
         inputTokens: cost.inputTokens,
         outputTokens: cost.outputTokens,
         costUsd: cost.costUsd,
+        ...(cost.cacheReadTokens > 0
+          ? { cacheReadTokens: cost.cacheReadTokens }
+          : {}),
       },
       ...(hasTurnHints(this.turnHints) ? { turnHints: this.turnHints } : {}),
     });
@@ -2652,6 +3184,9 @@ export class Agent {
         inputTokens: cost.inputTokens,
         outputTokens: cost.outputTokens,
         costUsd: cost.costUsd,
+        ...(cost.cacheReadTokens > 0
+          ? { cacheReadTokens: cost.cacheReadTokens }
+          : {}),
       },
       ...(hasTurnHints(this.turnHints) ? { turnHints: this.turnHints } : {}),
     };

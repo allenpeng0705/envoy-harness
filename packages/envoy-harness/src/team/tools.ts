@@ -35,6 +35,12 @@ function asTeamConfig(raw: unknown): TeamConfig {
       if (typeof row.id !== "string" || typeof row.objective !== "string") {
         throw new Error(`agents[${i}] requires id and objective`);
       }
+      const runWhen =
+        row.runWhen === "always" ||
+        row.runWhen === "deps_succeeded" ||
+        row.runWhen === "deps_failed"
+          ? row.runWhen
+          : undefined;
       return {
         id: row.id,
         role: typeof row.role === "string" ? row.role : row.id,
@@ -46,6 +52,7 @@ function asTeamConfig(raw: unknown): TeamConfig {
           ? { systemPrompt: row.systemPrompt }
           : {}),
         ...(typeof row.host === "string" ? { host: row.host } : {}),
+        ...(runWhen !== undefined ? { runWhen } : {}),
       };
     }),
   };
@@ -67,7 +74,7 @@ export function makeTeamTools(options: MakeTeamToolsOptions): Tool[] {
         .optional()
         .describe("Substituted for ${input} in objectives"),
     }),
-    async execute(args): Promise<ToolResult> {
+    async execute(args, ctx): Promise<ToolResult> {
       let config: TeamConfig;
       try {
         config = asTeamConfig(args.config);
@@ -89,6 +96,7 @@ export function makeTeamTools(options: MakeTeamToolsOptions): Tool[] {
           config,
           model: getModel(),
           cwd: getCwd(),
+          signal: ctx.abortSignal,
           ...(args.input !== undefined ? { input: args.input } : {}),
           onAgentStart: ({ spec }) => {
             registry.setAgentStatus(jobId, spec.id, {

@@ -1,37 +1,16 @@
 /**
- * The `self-evolve` subcommand handler. Extracted
- * in T3.2 from `cli/run.ts`.
+ * The `self-evolve` subcommand handler.
  *
- * The flow:
- * 1. Resolve the model (programmatic or
- *    `--provider + env`).
- * 2. Build the SelfEvolvePaths (each path has
- *    a sensible default under `<cwd>/.envoymesh/...`).
- * 3. Wire the components (`ModelHypothesisProvider`,
- *    `DefaultBenchmarkRunner`).
- * 4. Load the committed ruleset (T1.3) or fall
- *    back to `DEFAULT_RULES`; log which one is
- *    in effect.
- * 5. Run the cycle (`evolve.runOneCycle()`).
- * 6. Federated pull (if `--pull`).
- * 7. Print a human-readable summary.
+ * Thin CLI wrapper around `runSelfEvolveCycle` (shared with ACP).
  */
 import * as path from "node:path";
 
 import {
   CliError,
-  DefaultBenchmarkRunner,
   EXIT_USAGE,
-  FederatedScoreboard,
-  LocalPeerSource,
-  loadRulesetFromFile,
-  ModelHypothesisProvider,
-  SelfEvolve,
   createProviderAdapter,
-  DEFAULT_RULES,
+  runSelfEvolveCycle,
   sharedBenchmarkPath,
-  type SelfEvolvePaths,
-  type VerifierRule,
 } from "../../index.js";
 import type { ParsedArgs } from "../argv.js";
 import type { RunOptions, SelfEvolveRunResult } from "./types.js";
@@ -42,10 +21,6 @@ export async function runSelfEvolve(
   stdout: NodeJS.WritableStream,
   stderr: NodeJS.WritableStream,
 ): Promise<SelfEvolveRunResult> {
-  // 1. Resolve the model. F7.5: dispatch via --provider + env
-  //    when no model is injected via RunOptions. Same helper
-  //    as `runAgent` (the hypothesis provider just needs a
-  //    ModelAdapter; the wire format is provider-specific).
   const model = options.model
     ? options.model
     : (() => {
@@ -66,110 +41,53 @@ export async function runSelfEvolve(
         }
       })();
 
-  // 2. Build paths. The scoreboard, snapshots, ruleset and AGENTS.md
-  //    are peer-local (under `<cwd>/.envoymesh/...`). The BENCHMARK is
-  //    not: it is the shared yardstick the loop is scored on, so the
-  //    default is the frozen file shipped with the harness. A per-
-  //    deployment yardstick would make federated score comparison
-  //    meaningless. `--benchmark <path>` overrides for an experiment;
-  //    operators extend the shared file rather than forking it.
   const cwd = options.cwd ?? process.cwd();
-  const root = path.join(cwd, ".envoymesh");
-  const paths: SelfEvolvePaths = {
-    scoreboard: parsed.scoreboard ?? path.join(root, "verifier-scoreboard.yaml"),
-    snapshotDir: parsed.snapshotDir ?? path.join(root, "snapshots"),
-    benchmark: parsed.benchmark ?? sharedBenchmarkPath(),
-    ruleset: parsed.ruleset ?? path.join(root, "verifier-rules.json"),
-    agentsMd: parsed.agentsMd ?? path.join(root, "AGENTS.md"),
-  };
-  const adoptionsFile =
-    parsed.adoptions ?? path.join(root, "federated-adoptions.yaml");
-
-  // 3. Wire the components.
-  const hypothesisProvider = new ModelHypothesisProvider(model);
-  const benchmarkRunner = new DefaultBenchmarkRunner();
-  // F-fix: build on the committed ruleset when one exists
-  // (the protocol is now real: candidates select rule names,
-  // and the committed file is re-loadable). Fresh installs
-  // fall back to DEFAULT_RULES.
-  //
-  // T1.3: visibility log — the user running
-  // `envoy self-evolve` should see whether the
-  // committed ruleset is in effect (vs the default).
-  // Without this log, the cycle silently uses
-  // DEFAULT_RULES on a fresh install and the
-  // user wonders why their committed file isn't
-  // being read.
-  const committed = await loadRulesetFromFile(paths.ruleset, DEFAULT_RULES);
-  const currentRules: ReadonlyArray<VerifierRule> =
-    committed ?? DEFAULT_RULES;
-  if (committed !== null) {
-    stderr.write(
-      `self-evolve: using committed ruleset (${committed.length} rules from ${paths.ruleset})\n`,
-    );
-  } else {
-    stderr.write(
-      `self-evolve: using DEFAULT_RULES (${DEFAULT_RULES.length} rules; no committed ruleset at ${paths.ruleset})\n`,
-    );
-  }
-
-  // 4. Run the cycle.
-  const evolve = new SelfEvolve({
-    paths,
-    currentRules,
-    hypothesisProvider,
-    benchmarkRunner,
-    shadowMode: !parsed.commit,
+  const result = await runSelfEvolveCycle({
+    model,
+    cwd,
+    commit: parsed.commit === true,
+    pull: parsed.pull === true,
+    ...(parsed.peerId !== undefined ? { peerId: parsed.peerId } : {}),
     ...(parsed.recentFailures !== undefined
       ? { recentFailureWindow: parsed.recentFailures }
       : {}),
+    paths: {
+      ...(parsed.scoreboard !== undefined
+        ? { scoreboard: parsed.scoreboard }
+        : {}),
+      ...(parsed.snapshotDir !== undefined
+        ? { snapshotDir: parsed.snapshotDir }
+        : {}),
+      ...(parsed.benchmark !== undefined
+        ? { benchmark: parsed.benchmark }
+        : { benchmark: sharedBenchmarkPath() }),
+      ...(parsed.ruleset !== undefined ? { ruleset: parsed.ruleset } : {}),
+      ...(parsed.agentsMd !== undefined ? { agentsMd: parsed.agentsMd } : {}),
+    },
   });
-  const cycleResult = await evolve.runOneCycle();
 
-  // 5. Federated pull (if --pull). v0: LocalPeerSource returns
-  //    []. The pull runs the local 5-step gate against any
-  //    candidates and records the audit trail. Without --pull,
-  //    the federated layer is a no-op.
-  let federated: SelfEvolveRunResult["federated"];
-  if (parsed.pull) {
-    const fed = new FederatedScoreboard(new LocalPeerSource());
-    const pullResult = await fed.pull({ optIn: true });
-    if (!pullResult.skipped) {
-      const adoptResult = await fed.adopt(pullResult, evolve, {
-        adoptionsFile,
-        ...(parsed.peerId !== undefined ? { peerId: parsed.peerId } : {}),
-      });
-      federated = {
-        skipped: false,
-        adopted: adoptResult.adopted.length,
-        rejected: adoptResult.rejected.length,
-        filtered: pullResult.rejected.length,
-      };
-    } else {
-      federated = { skipped: true, adopted: 0, rejected: 0, filtered: 0 };
-    }
-  }
+  const adoptionsFile = path.join(cwd, ".envoymesh", "federated-adoptions.yaml");
 
-  // 6. Print a human-readable summary.
   if (!parsed.quiet) {
     const lines = [
-      `envoy self-evolve: cycle v${cycleResult.entry.version}`,
-      `  status: ${cycleResult.entry.status}`,
-      `  hypothesis: ${cycleResult.entry.hypothesis}`,
-      `  pass rate: ${cycleResult.entry.passRateBefore.toFixed(2)} → ${cycleResult.entry.passRateAfter.toFixed(2)} (${cycleResult.entry.nRuns} runs)`,
-      `  ruleset hash: ${cycleResult.entry.rulesetHash}`,
-      cycleResult.kept && !parsed.commit
+      `envoy self-evolve: cycle v${result.version}`,
+      `  status: ${result.status}`,
+      `  hypothesis: ${result.hypothesis}`,
+      `  pass rate: ${result.passRateBefore.toFixed(2)} → ${result.passRateAfter.toFixed(2)} (${result.nRuns} runs)`,
+      `  ruleset hash: ${result.rulesetHash}`,
+      `  signature: ${result.signedWith}`,
+      result.kept && result.shadowMode
         ? `  (shadow mode: candidate was NOT committed)`
-        : cycleResult.kept
-          ? `  (committed to ${paths.ruleset})`
+        : result.kept
+          ? `  (committed to ${result.paths.ruleset})`
           : `  (reverted: no improvement)`,
     ];
-    if (federated) {
-      if (federated.skipped) {
+    if (result.federated) {
+      if (result.federated.skipped) {
         lines.push(`  federated: skipped (no --pull peers)`);
       } else {
         lines.push(
-          `  federated: ${federated.adopted} adopted, ${federated.rejected} rejected, ${federated.filtered} filtered`,
+          `  federated: ${result.federated.adopted} gate-kept, ${result.federated.rulesCommitted} rules-committed, ${result.federated.rejected} rejected, ${result.federated.filtered} filtered`,
         );
         lines.push(`    (audit log: ${adoptionsFile})`);
       }
@@ -178,16 +96,21 @@ export async function runSelfEvolve(
     stdout.write(lines.join("\n"));
   }
 
+  // Soft visibility: which ruleset was in effect.
+  stderr.write(
+    `self-evolve: signature=${result.signedWith}; shadow=${result.shadowMode}\n`,
+  );
+
   return {
     subcommand: "self-evolve",
-    kept: cycleResult.kept,
-    version: cycleResult.entry.version,
-    hypothesis: cycleResult.entry.hypothesis,
-    status: cycleResult.entry.status,
-    passRateBefore: cycleResult.entry.passRateBefore,
-    passRateAfter: cycleResult.entry.passRateAfter,
-    nRuns: cycleResult.entry.nRuns,
-    rulesetHash: cycleResult.entry.rulesetHash,
-    ...(federated !== undefined ? { federated } : {}),
+    kept: result.kept,
+    version: result.version,
+    hypothesis: result.hypothesis,
+    status: result.status,
+    passRateBefore: result.passRateBefore,
+    passRateAfter: result.passRateAfter,
+    nRuns: result.nRuns,
+    rulesetHash: result.rulesetHash,
+    ...(result.federated !== undefined ? { federated: result.federated } : {}),
   };
 }

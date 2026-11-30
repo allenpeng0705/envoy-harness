@@ -25,11 +25,15 @@ export interface PeerTeamExecutorOptions {
 export function createPeerTeamExecutor(
   registry: PeerRegistry,
   options: PeerTeamExecutorOptions = {},
-): (spec: AgentSpec, prompt: string) => Promise<string> {
+): (
+  spec: AgentSpec,
+  prompt: string,
+  signal?: AbortSignal,
+) => Promise<string> {
   const costCeilingUsd = options.defaultCostCeilingUsd ?? 1;
   const deadlineMs = options.defaultDeadlineMs ?? 60_000;
 
-  return async (spec, prompt) => {
+  return async (spec, prompt, runSignal) => {
     if (spec.host === undefined || spec.host === "local") {
       throw new Error(`createPeerTeamExecutor: ${spec.id} is not a peer host`);
     }
@@ -43,7 +47,12 @@ export function createPeerTeamExecutor(
     if (entry === undefined) {
       throw new Error(`createPeerTeamExecutor: unknown peer "${peerId}"`);
     }
-    const signal = options.signal ?? new AbortController().signal;
+    // Prefer the per-run team signal so abort cancels in-flight peer submits.
+    // Never invent a never-aborting controller: fall back to the agent
+    // deadline so peer work remains cancellable by time even when the
+    // host omitted TeamOptions.signal / PeerTeamExecutorOptions.signal.
+    const signal =
+      runSignal ?? options.signal ?? AbortSignal.timeout(deadlineMs);
     const submitter = new PeerMeshSubmitter({
       client: entry.client,
       workerPeerId: peerId,
@@ -71,7 +80,11 @@ export function createSinglePeerTeamExecutor(
   peerId: string,
   client: PeerClient,
   options?: PeerTeamExecutorOptions,
-): (spec: AgentSpec, prompt: string) => Promise<string> {
+): (
+  spec: AgentSpec,
+  prompt: string,
+  signal?: AbortSignal,
+) => Promise<string> {
   const registry = new PeerRegistry();
   registry.register({ id: peerId, client });
   return createPeerTeamExecutor(registry, options);

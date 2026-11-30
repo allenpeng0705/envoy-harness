@@ -28,14 +28,11 @@
  * sub-agents can be local or remote (per the F10.3.2
  * `RemoteMeshSubmitter`); the fan-out doesn't care.
  *
- * **v0 (F10.4.1) limits (deferred to F10.5+):**
- * - Cost aggregation into the parent's `CostTracker`
- *   (F10.5). v0: the aggregated result's `costUsd` is the
- *   sum; the parent's own tracker doesn't see it.
- * - Progress streaming (F10.5). v0: fire-and-await.
- * - Multi-tier fan-out (a `FanOutSpec` that fans out to
- *   another `FanOutSpec`). v0: one level.
- * - Dynamic fan-out count. v0: static `count` per tag.
+ * **Limits:**
+ * - Cost into the parent tracker: host wires `onSubagentComplete`.
+ * - Progress streaming: background jobs expose turn tails.
+ * - Multi-tier: one nested level via `nextCapabilityTag`.
+ * - Dynamic count: `count` may be a function of the input.
  *
  * **Stability:** the public surface is `FanOutSpec` (interface)
  * + `FanOutRegistry` (class) + `aggregateFanOutResults` (helper).
@@ -71,20 +68,23 @@ import type { SubagentInput, SubagentResult } from "./types.js";
  * `costCeilingUsd` (per-sub-agent budget), `routingHint`
  * (per-sub-agent peer preference), etc.
  */
+/** Static or input-derived fan-out width. */
+export type FanOutCount = number | ((input: SubagentInput) => number);
+
 export interface FanOutSpec {
   /**
    * The capability tag this spec matches. When the
    * `task` tool sees an input with this tag, it
-   * expands to N sub-agents. v0: one spec per tag
-   * (last `register` call wins; the previous is
-   * replaced).
+   * expands to N sub-agents. One spec per tag
+   * (last `register` call wins).
    */
   capabilityTag: string;
   /**
-   * Number of sub-agents to spawn. Must be `>= 1`.
-   * The `maxSubagents` cap still applies.
+   * Number of sub-agents to spawn (`>= 1`), or a function
+   * of the input (dynamic width). Ignored when {@link expand}
+   * is set. The `maxSubagents` cap still applies.
    */
-  count: number;
+  count: FanOutCount;
   /**
    * Optional partition function. Called once per
    * sub-agent with `(input, i, count)`. The returned
@@ -92,12 +92,75 @@ export interface FanOutSpec {
    * `MeshSubmitter` for that sub-agent.
    *
    * Default (no partition): identity — every sub-agent
-   * gets the same input. The host provides a custom
-   * function to inject `i` into the input (e.g. set
-   * `objective` to a sub-question, set `routingHint`
-   * to bias a different peer per i).
+   * gets the same input.
    */
   partition?: (input: SubagentInput, i: number, count: number) => SubagentInput;
+  /**
+   * Full custom expand. When set, `count` / `partition` are
+   * ignored for the first level.
+   */
+  expand?: (input: SubagentInput) => ReadonlyArray<SubagentInput>;
+  /**
+   * Optional second-level fan-out: each first-level leaf is
+   * re-tagged with this capability and expanded once more
+   * (depth capped at 1 nested level).
+   */
+  nextCapabilityTag?: string;
+}
+
+/** Resolve a fan-out (and optional one nested level) into leaf inputs. */
+export function resolveFanOutInputs(
+  registry: FanOutRegistry,
+  input: SubagentInput,
+  depth = 0,
+): SubagentInput[] {
+  const spec = registry.lookup(input.capabilityTag);
+  if (spec === undefined) return [input];
+
+  let leaves: SubagentInput[];
+  if (spec.expand !== undefined) {
+    leaves = [...spec.expand(input)];
+  } else {
+    const raw =
+      typeof spec.count === "function" ? spec.count(input) : spec.count;
+    if (!Number.isFinite(raw) || raw < 1) {
+      throw new Error(
+        `FanOutSpec for "${spec.capabilityTag}" has invalid count ${String(raw)}; must be a finite number >= 1`,
+      );
+    }
+    const count = Math.max(1, Math.floor(raw));
+    const partition = spec.partition ?? ((item: SubagentInput) => item);
+    leaves = [];
+    for (let i = 0; i < count; i++) {
+      leaves.push(partition(input, i, count));
+    }
+  }
+  // Empty expand must not silently fall back to the original input —
+  // callers treat length < 1 as an invalid FanOutSpec.
+  if (leaves.length === 0) return [];
+
+  if (spec.nextCapabilityTag === undefined || depth >= 1) {
+    return leaves;
+  }
+  const nested: SubagentInput[] = [];
+  for (const leaf of leaves) {
+    nested.push(
+      ...resolveFanOutInputs(
+        registry,
+        { ...leaf, capabilityTag: spec.nextCapabilityTag },
+        depth + 1,
+      ),
+    );
+  }
+  return nested.length > 0 ? nested : leaves;
+}
+
+/** Planned child count for maxSubagents (runs dynamic count/expand). */
+export function estimateFanOutChildren(
+  registry: FanOutRegistry,
+  input: SubagentInput,
+): number {
+  return resolveFanOutInputs(registry, input).length;
 }
 
 /**

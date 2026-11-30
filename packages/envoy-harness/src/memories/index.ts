@@ -28,8 +28,37 @@ export {
 } from "./inject.js";
 
 export {
+  citationKey,
+  collectRecentCitations,
+  materializeCitation,
+  resolveCitedMemories,
+  type ResolveCitedMemoriesOptions,
+  type ResolveCitedMemoriesResult,
+} from "./resolve.js";
+
+export {
   consolidateMemories,
   hashMemoryBody,
+  jaccardSimilarity,
+  memoryBodyTokens,
+  writeMemoryHandbook,
   type ConsolidateOptions,
   type ConsolidateResult,
 } from "./consolidate.js";
+
+export {
+  extractMemoriesWithModel,
+  maybeConsolidateSessionMemories,
+  parseMemoryCandidates,
+} from "./session-end.js";
+
+export {
+  MemoryStoreBusyError,
+  acquireMemoryWriteLease,
+  defaultMemoryWriteLeaseProvider,
+  resetMemoryWriteLeaseProvider,
+  setMemoryWriteLeaseProvider,
+  withMemoryWriteLease,
+  type MemoryWriteLease,
+  type MemoryWriteLeaseProvider,
+} from "./write-lease.js";

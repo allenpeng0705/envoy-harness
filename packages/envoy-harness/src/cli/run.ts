@@ -40,6 +40,7 @@ import { runTuiDispatch } from "./run/tui.js";
 import { runWebDispatch } from "./run/web.js";
 import { runAgent } from "./run/one-shot.js";
 import { runReplDispatch } from "./run/repl.js";
+import { runScoreboardShow } from "./run/scoreboard.js";
 import { runSelfEvolve } from "./run/self-evolve.js";
 import { runTeam } from "./run/team.js";
 import { VERSION } from "../index.js";
@@ -60,6 +61,7 @@ export type {
   ExitCode,
   RunOptions,
   RunResult,
+  ScoreboardShowResult,
   SelfEvolveRunResult,
   TeamRunResult,
 } from "./run/types.js";
@@ -113,6 +115,9 @@ export async function run(
   }
   if (parsed.subcommand === "doctor") {
     return runDoctorDispatch(parsed, options, stdout);
+  }
+  if (parsed.subcommand === "scoreboard") {
+    return runScoreboardShow(parsed, options, stdout);
   }
   if (parsed.subcommand === "config") {
     return runConfigDumpDispatch(parsed, options, stdout);

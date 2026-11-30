@@ -135,6 +135,22 @@ export interface AgentSessionBackendOptions {
   teamJobs?: () => ReadonlyArray<ProtocolTeamJob>;
   /** U1 — peer reputation scoreboard for the dedicated UI. */
   scoreboardSummary?: () => ReadonlyArray<ProtocolScoreboardEntry>;
+  /** Self-evolution verifier scoreboard (not mesh reputation). */
+  verifierScoreboard?: () =>
+    | ReadonlyArray<
+        import("./session-backend.js").ProtocolVerifierScoreboardEntry
+      >
+    | Promise<
+        ReadonlyArray<
+          import("./session-backend.js").ProtocolVerifierScoreboardEntry
+        >
+      >;
+  /** One self-evolve cycle (shadow by default). */
+  runSelfEvolve?: (params?: {
+    commit?: boolean;
+    pull?: boolean;
+    peerId?: string;
+  }) => Promise<import("./session-backend.js").ProtocolSelfEvolveResult>;
   /** U2 — host config for the status bar (e.g. `{ model }`). */
   getConfig?: () => Record<string, unknown>;
   /** Tool catalog for `tools/list`. */
@@ -271,6 +287,13 @@ export function createAgentSessionBackend(
         throw new Error("session store not configured");
       }
       pruneIfNeeded();
+      // Retire any live holder of this session *before* re-acquiring the
+      // exclusive write lease, otherwise load races the in-process lock.
+      const existing = sessions.get(params.sessionId);
+      if (existing !== undefined) {
+        sessions.delete(params.sessionId);
+        await retireLiveSession(existing, "session replaced");
+      }
       const persisted = await acquirePersistedSession(
         () => options.sessionStore!.load(params.sessionId),
         acquireTimeoutMs,
@@ -282,11 +305,6 @@ export function createAgentSessionBackend(
         fallback: options.defaultCwd,
         registry: options.workspaces,
       });
-      const doomed = sessions.get(sessionId);
-      if (doomed !== undefined) {
-        retireLiveSession(doomed, "session replaced");
-        sessions.delete(sessionId);
-      }
       const live = emptyLiveSession();
       const askHandler = createHostAskHandler(live, sessionId);
       const userQuestions = wireHostUserQuestions(live, sessionId);
@@ -339,7 +357,8 @@ export function createAgentSessionBackend(
         throw new Error(`unknown session: ${params.sessionId}`);
       }
       // Wave 3 — claim due schedules into the inbox before the turn.
-      live.agent.tickSchedules();
+      // Optional: protocol test doubles may omit schedule tooling.
+      live.agent.tickSchedules?.();
       return runSessionPrompt(live, params, {
         ...(options.memoryStore !== undefined
           ? { memoryStore: options.memoryStore }
@@ -757,12 +776,19 @@ export function createAgentSessionBackend(
       if (options.memoryStore === undefined) {
         throw new Error("memory store not configured");
       }
-      requireLive(sessions, params.sessionId);
+      const live = requireLive(sessions, params.sessionId);
       const output = await runMemoryOp(
         options.memoryStore,
-        params.op,
+        params.op as
+          | "list"
+          | "read"
+          | "add"
+          | "consolidate"
+          | "pin"
+          | "off",
         params.name,
         params.body,
+        live.agent,
       );
       return { output };
     },
@@ -804,7 +830,7 @@ export function createAgentSessionBackend(
         };
       }
       if (params.action === "tick") {
-        const fired = live.agent.tickSchedules();
+        const fired = live.agent.tickSchedules?.() ?? 0;
         return {
           fired,
           enabled: live.agent.tools.has("schedule_list"),
@@ -922,6 +948,12 @@ export function createAgentSessionBackend(
       : {}),
     ...(options.scoreboardSummary !== undefined
       ? { scoreboardSummary: options.scoreboardSummary }
+      : {}),
+    ...(options.verifierScoreboard !== undefined
+      ? { verifierScoreboard: options.verifierScoreboard }
+      : {}),
+    ...(options.runSelfEvolve !== undefined
+      ? { runSelfEvolve: options.runSelfEvolve }
       : {}),
     ...(options.listTools !== undefined ? { listTools: options.listTools } : {}),
   };

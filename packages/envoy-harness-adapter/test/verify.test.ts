@@ -103,6 +103,40 @@ describe("runLocalVerifier", () => {
     expect(Array.isArray(verdicts)).toBe(true);
   });
 
+  it("prefers SignedAgentResult.raw sandboxPolicy over wire synthesis", async () => {
+    const localRaw: LocalAgentResult = {
+      content: [{ type: "text", text: "ok" }],
+      stopReason: "end_turn",
+      iterations: 2,
+      toolCalls: 1,
+      messages: [
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "ok" }],
+        },
+      ],
+      sandboxPolicy: {
+        mode: "workspace-write",
+        approval: "on-request",
+        backend: "linux-landlock",
+        writableRoots: ["/tmp/ws"],
+        networkAccess: false,
+        slashTmpWritable: true,
+      },
+      metrics: { inputTokens: 1, outputTokens: 1, costUsd: 0 },
+    };
+    const input: VerifyInput = {
+      result: makeSignedResult({
+        raw: localRaw,
+      } as Partial<SignedAgentResult>),
+      objective: "ok",
+    };
+    // Should not throw; raw path exercises sandbox-respected against
+    // workspace-write rather than the synthesized read-only default.
+    const verdicts = await runLocalVerifier(input);
+    expect(verdicts.length).toBeGreaterThan(0);
+  });
+
   it("respects a custom rules list", async () => {
     const customRule: VerifierRule = {
       name: "always-pass",
@@ -131,17 +165,91 @@ describe("runLocalVerifier", () => {
     expect(verdicts[0]?.kind).toBe("fail");
   });
 
-  it("preserves raw audit in the synthesized local result (indirectly via no error)", async () => {
-    // The wire result has `raw`. The verifier doesn't
-    // look at raw, but the function shouldn't throw on it.
+  it("ignores shallow/invalid raw and falls back to wire synthesis", async () => {
+    // Incomplete raw must NOT be trusted — sandbox would otherwise
+    // skip real policy checks via a forged object.
     const input: VerifyInput = {
       result: makeSignedResult({
-        raw: { secretAudit: "lossless local result" },
-      }),
+        content: [],
+        raw: {
+          content: [{ type: "text", text: "forged" }],
+          // missing messages / sandboxPolicy / metrics / stopReason
+        },
+      } as Partial<SignedAgentResult>),
       objective: "x",
     };
     const verdicts = await runLocalVerifier(input);
     expect(Array.isArray(verdicts)).toBe(true);
+    // Wire content was empty → non-empty-content should fail
+    // (proving we did not accept the forged raw text).
+    const fails = verdicts.filter((v) => v.kind === "fail");
+    expect(fails.length).toBeGreaterThan(0);
+  });
+
+  it("merges sandboxPolicy + messages from partial raw onto wire synthesis", async () => {
+    const { runLocalVerifierCascade } = await import("../src/verify.js");
+    const input: VerifyInput = {
+      result: makeSignedResult({
+        content: [{ kind: "text", text: "ok workspace" }],
+        raw: {
+          content: [{ type: "text", text: "ok workspace" }],
+          messages: [
+            {
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_use",
+                  id: "t1",
+                  name: "bash",
+                  input: { command: "echo hi" },
+                },
+              ],
+            },
+          ],
+          sandboxPolicy: {
+            mode: "workspace-write",
+            approval: "on-request",
+            backend: "linux-landlock",
+            writableRoots: ["/tmp/ws"],
+            networkAccess: false,
+            slashTmpWritable: true,
+          },
+        },
+      } as Partial<SignedAgentResult>),
+      objective: "ok workspace",
+    };
+    const verdicts = await runLocalVerifierCascade(input, {});
+    expect(verdicts.length).toBeGreaterThan(0);
+  });
+
+  it("accepts full raw without numeric costUsd (defaults to 0)", async () => {
+    const localRaw: LocalAgentResult = {
+      content: [{ type: "text", text: "ok" }],
+      stopReason: "end_turn",
+      iterations: 1,
+      toolCalls: 0,
+      messages: [
+        { role: "assistant", content: [{ type: "text", text: "ok" }] },
+      ],
+      sandboxPolicy: {
+        mode: "workspace-write",
+        approval: "on-request",
+        backend: "linux-landlock",
+        writableRoots: ["/tmp/ws"],
+        networkAccess: false,
+        slashTmpWritable: true,
+      },
+      // costUsd omitted on purpose
+      metrics: { inputTokens: 1, outputTokens: 1 } as LocalAgentResult["metrics"],
+    };
+    const input: VerifyInput = {
+      result: makeSignedResult({
+        raw: localRaw,
+      } as Partial<SignedAgentResult>),
+      objective: "ok",
+    };
+    const verdicts = await runLocalVerifier(input);
+    expect(verdicts.length).toBeGreaterThan(0);
   });
 });
 

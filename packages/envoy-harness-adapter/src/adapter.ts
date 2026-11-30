@@ -81,7 +81,13 @@ import {
 
 import { ENVOY_HARNESS_SKILLS, ENVOY_HARNESS_VERSION, getToolsForSkill } from "./skills.js";
 import { localToWireResult } from "./translation.js";
-import { defaultCrossVerify, runLocalVerifier, type CrossVerifyFn } from "./verify.js";
+import {
+  defaultCrossVerify,
+  runLocalVerifier,
+  runLocalVerifierCascade,
+  type CrossVerifyFn,
+  type RunLocalVerifierCascadeOptions,
+} from "./verify.js";
 
 // ---------------------------------------------------------------------------
 // Options
@@ -119,7 +125,7 @@ export interface EnvoyHarnessAdapterInput {
   workerPeerId: string;
   /**
    * Optional: env's runtime version. Default:
-   * `ENVOY_HARNESS_VERSION` ("0.1.0").
+   * `ENVOY_HARNESS_VERSION` (re-exported package `VERSION`).
    */
   runtimeVersion?: string;
   /**
@@ -147,6 +153,17 @@ export interface EnvoyHarnessAdapterInput {
    * verifier's verdicts for the new result.
    */
   crossVerifyWith?: CrossVerifyFn;
+  /**
+   * When set, `verify()` runs the §12.4 cascade (rules →
+   * optional LLM → optional cross → human escalate) instead
+   * of rules-only. Prefer a cheaper `llmModel` than the worker.
+   */
+  verifyCascade?: RunLocalVerifierCascadeOptions;
+  /**
+   * Shorthand: cheaper verifier model enables cascade LLM
+   * escalation (merged into `verifyCascade.llmModel`).
+   */
+  verifyLlmModel?: ModelAdapter;
 }
 
 // ---------------------------------------------------------------------------
@@ -169,6 +186,8 @@ export class EnvoyHarnessAdapter implements AgentAdapter {
   private readonly buildPrompt: (input: ExecuteInput) => string;
   /** F9.5: optional cross-verify closure. */
   private readonly crossVerifyWith: CrossVerifyFn | undefined;
+  /** §12.4 cascade options (mesh parity with local post-turn). */
+  private readonly verifyCascade: RunLocalVerifierCascadeOptions | undefined;
 
   constructor(input: EnvoyHarnessAdapterInput) {
     this.buildAgent = input.buildAgent;
@@ -177,6 +196,15 @@ export class EnvoyHarnessAdapter implements AgentAdapter {
     this.runtimeVersion = input.runtimeVersion ?? ENVOY_HARNESS_VERSION;
     this.buildPrompt = input.buildPrompt ?? defaultEnvoyHarnessPrompt;
     this.crossVerifyWith = input.crossVerifyWith;
+    const cascade = input.verifyCascade;
+    const llmModel = input.verifyLlmModel ?? cascade?.llmModel;
+    this.verifyCascade =
+      cascade !== undefined || llmModel !== undefined
+        ? {
+            ...(cascade ?? {}),
+            ...(llmModel !== undefined ? { llmModel } : {}),
+          }
+        : undefined;
   }
 
   /** The catalog of skills this adapter advertises. */
@@ -286,7 +314,13 @@ export class EnvoyHarnessAdapter implements AgentAdapter {
    * combined array with `combineVerdicts(verdicts)`.
    */
   async verify(input: VerifyInput): Promise<Verdict[]> {
-    const local = await runLocalVerifier(input);
+    // §12.4 cascade and F9.5 re-execute stay separate:
+    // cascade.cross is same-output second opinion (e.g. llmCrossVerify);
+    // crossVerifyWith re-runs the skill and is concatenated after.
+    const local =
+      this.verifyCascade !== undefined
+        ? await runLocalVerifierCascade(input, this.verifyCascade)
+        : await runLocalVerifier(input);
     if (!this.crossVerifyWith) return local;
     const cross = await this.crossVerifyWith(input);
     return [...local, ...cross];

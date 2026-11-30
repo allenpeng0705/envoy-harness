@@ -8,7 +8,11 @@ import { z } from "zod";
 import { DEFAULT_MAX_PARALLEL_TOOL_CALLS } from "../agent/tool-scheduler.js";
 import type { ContentBlock, Tool } from "../tools/types.js";
 import { mapBoundedParallel } from "./bounded-parallel.js";
-import { aggregateFanOutResults, type FanOutRegistry } from "./fan-out.js";
+import {
+  aggregateFanOutResults,
+  resolveFanOutInputs,
+  type FanOutRegistry,
+} from "./fan-out.js";
 import {
   spawnBackgroundSubagent,
   supportsContinuable,
@@ -84,6 +88,15 @@ export const TaskInputObjectSchema = z.object({
     .describe(
       "Optional: prefer a specific runtime. v0's LocalMeshSubmitter " +
         "ignores this.",
+    ),
+  preferred_provider_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Optional: prefer a named SubagentProviderRegistry id " +
+        "(e.g. local, peer:default, acp:codex). Takes precedence over " +
+        "preferred_peer_id when a provider registry is configured.",
     ),
   tasks: z
     .array(TaskItemSchema)
@@ -210,6 +223,10 @@ function resolveInputs(args: TaskInput): SubagentInput[] | { error: string } {
     args.preferred_runtime !== undefined
       ? { preferredRuntime: args.preferred_runtime as never }
       : {};
+  const provider =
+    args.preferred_provider_id !== undefined
+      ? { preferredProviderId: args.preferred_provider_id }
+      : {};
 
   if (args.tasks !== undefined && args.tasks.length > 0) {
     const out: SubagentInput[] = [];
@@ -230,6 +247,7 @@ function resolveInputs(args: TaskInput): SubagentInput[] | { error: string } {
         deadlineMs: deadline,
         ...peer,
         ...runtime,
+        ...provider,
       });
     }
     return out;
@@ -254,6 +272,7 @@ function resolveInputs(args: TaskInput): SubagentInput[] | { error: string } {
       deadlineMs: args.deadline_ms,
       ...peer,
       ...runtime,
+      ...provider,
     },
   ];
 }
@@ -381,15 +400,6 @@ export function makeTaskTool(
             isError: true,
           };
         }
-        for (const input of inputs) {
-          if (fanOutRegistry?.lookup(input.capabilityTag) !== undefined) {
-            return {
-              content:
-                "run_in_background cannot be combined with a fan-out capability tag: fan-out aggregates N children into one result, which a background job id cannot represent. Run it in the foreground, or use a tag without a fan-out spec.",
-              isError: true,
-            };
-          }
-        }
         try {
           const mode = args.background_mode ?? backgroundMode ?? "one-shot";
           const batch: Array<{
@@ -397,7 +407,27 @@ export function makeTaskTool(
             agent_id: string;
             status: string;
           }> = [];
+          // Fan-out in background → N job ids (one per leaf), not a refuse.
+          const backgroundInputs: SubagentInput[] = [];
           for (const input of inputs) {
+            if (fanOutRegistry !== undefined) {
+              backgroundInputs.push(
+                ...resolveFanOutInputs(fanOutRegistry, input),
+              );
+            } else {
+              backgroundInputs.push(input);
+            }
+          }
+          if (
+            maxSubagents !== undefined &&
+            backgroundInputs.length > maxSubagents
+          ) {
+            return {
+              content: `maxSubagents reached: ${backgroundInputs.length} background sub-agents requested (cap is ${maxSubagents}). Refused.`,
+              isError: true,
+            };
+          }
+          for (const input of backgroundInputs) {
             const ids: { jobId: string; agentId: string } = {
               jobId: "",
               agentId: "",
@@ -408,6 +438,7 @@ export function makeTaskTool(
               input,
               owner: ctx.session.id,
               mode,
+              parentSignal: ctx.abortSignal,
               ...(onSubagentComplete !== undefined
                 ? { onResult: onSubagentComplete }
                 : {}),
@@ -461,28 +492,23 @@ export function makeTaskTool(
       // Single input + fan-out registry
       if (inputs.length === 1) {
         const baseInput = inputs[0]!;
-        const spec = fanOutRegistry?.lookup(baseInput.capabilityTag);
         let result: SubagentResult;
-        if (spec) {
-          if (spec.count < 1) {
+        if (fanOutRegistry?.lookup(baseInput.capabilityTag) !== undefined) {
+          const fanInputs = resolveFanOutInputs(fanOutRegistry, baseInput);
+          if (fanInputs.length < 1) {
             result = failedResult(
-              `FanOutSpec for "${spec.capabilityTag}" has invalid count ${spec.count}; must be >= 1.`,
-              "invalid FanOutSpec count",
+              `FanOutSpec for "${baseInput.capabilityTag}" expanded to 0 children.`,
+              "invalid FanOutSpec expand",
             );
           } else if (
             maxSubagents !== undefined &&
-            spec.count > maxSubagents
+            fanInputs.length > maxSubagents
           ) {
             result = failedResult(
-              `maxSubagents reached: FanOutSpec for "${spec.capabilityTag}" expands to ${spec.count} sub-agents (cap is ${maxSubagents}). Refused.`,
+              `maxSubagents reached: FanOutSpec for "${baseInput.capabilityTag}" expands to ${fanInputs.length} sub-agents (cap is ${maxSubagents}). Refused.`,
               "maxSubagents exceeded by FanOutSpec",
             );
           } else {
-            const partition = spec.partition ?? ((input) => input);
-            const fanInputs: SubagentInput[] = [];
-            for (let i = 0; i < spec.count; i++) {
-              fanInputs.push(partition(baseInput, i, spec.count));
-            }
             const results = await mapBoundedParallel(
               fanInputs,
               maxParallel,

@@ -36,11 +36,97 @@
  * for the math.
  */
 
+import { createHash } from "node:crypto";
+
 import type { Message } from "../tools/index.js";
 import {
   selectDroppablePrefix,
+  totalTokens,
   type DroppablePrefixResult,
 } from "../context/budget.js";
+
+/** Marker for rolling / LLM compaction summary user messages. */
+export const ROLLING_SUMMARY_MARKER =
+  "The following earlier context was summarized away:";
+
+/** Stable key namespace for hosts that track compaction idempotency. */
+export const ROLLING_SUMMARY_KEY = "envoy.rollingSummary";
+
+/**
+ * Content-addressed key for a rolling summary body. Re-compacting the
+ * same summary text yields the same key so hosts can skip redundant work.
+ */
+export function rollingSummaryKey(summary: string): string {
+  const digest = createHash("sha256")
+    .update(summary.trim())
+    .digest("hex")
+    .slice(0, 16);
+  return `${ROLLING_SUMMARY_KEY}:${digest}`;
+}
+
+/** True when `m` is a prior compaction summary block. */
+export function isRollingSummaryMessage(m: Message): boolean {
+  if (m.role !== "user") return false;
+  const text = m.content
+    .filter((b): b is { type: "text"; text: string } => b.type === "text")
+    .map((b) => b.text)
+    .join("\n")
+    .trimStart();
+  return text.startsWith(ROLLING_SUMMARY_MARKER);
+}
+
+function rollingSummaryBody(m: Message): string {
+  const text = m.content
+    .filter((b): b is { type: "text"; text: string } => b.type === "text")
+    .map((b) => b.text)
+    .join("\n");
+  const idx = text.indexOf(ROLLING_SUMMARY_MARKER);
+  if (idx < 0) return text.trim();
+  return text.slice(idx + ROLLING_SUMMARY_MARKER.length).trim();
+}
+
+/**
+ * Fold prior rolling summaries into the drop set so re-compact
+ * produces a single summary block (no stacked summaries).
+ */
+function foldRollingSummaries(
+  dropped: Message[],
+  toKeep: Message[],
+): { toSummarize: Message[]; kept: Message[]; priorSummaryCount: number } {
+  const priorFromKeep = toKeep.filter(isRollingSummaryMessage);
+  const kept = toKeep.filter((m) => !isRollingSummaryMessage(m));
+  const priorFromDrop = dropped.filter(isRollingSummaryMessage);
+  const droppedRest = dropped.filter((m) => !isRollingSummaryMessage(m));
+  const prior = [...priorFromDrop, ...priorFromKeep];
+  // Feed prior summary bodies as synthetic user notes so the summarizer
+  // can merge them with newly dropped messages.
+  const priorAsMessages: Message[] = prior.map((m) => ({
+    role: "user" as const,
+    content: [
+      {
+        type: "text" as const,
+        text: `[prior rolling summary]\n${rollingSummaryBody(m)}`,
+      },
+    ],
+  }));
+  return {
+    toSummarize: [...priorAsMessages, ...droppedRest],
+    kept,
+    priorSummaryCount: prior.length,
+  };
+}
+
+function makeRollingSummaryMessage(summary: string): Message {
+  return {
+    role: "user",
+    content: [
+      {
+        type: "text",
+        text: `${ROLLING_SUMMARY_MARKER}\n${summary.trim()}`,
+      },
+    ],
+  };
+}
 
 /**
  * Drop the oldest messages, keeping the last `keep` non-system
@@ -135,6 +221,20 @@ export interface CompactWithSummaryResult {
  * @param summarize Receives the dropped messages and returns
  *   a summary string (may be empty — then no block is added).
  */
+/**
+ * How many messages would be dropped by {@link compactMessagesWithSummary}
+ * before calling the summarizer. Used so Agent can skip PreCompact on no-op.
+ */
+export function previewCompactWithSummary(
+  messages: ReadonlyArray<Message>,
+  keep: number,
+): { droppedCount: number } {
+  const parts = splitSystemAndRest(messages);
+  if (parts.rest.length <= keep) return { droppedCount: 0 };
+  const boundary = alignKeepBoundary(parts.rest, keep);
+  return { droppedCount: boundary };
+}
+
 export async function compactMessagesWithSummary(
   messages: ReadonlyArray<Message>,
   keep: number,
@@ -150,15 +250,20 @@ export async function compactMessagesWithSummary(
   // follow its call). Widen the kept window until it starts on a
   // non-orphaned boundary.
   const boundary = alignKeepBoundary(parts.rest, keep);
-  const toKeep = parts.rest.slice(boundary);
-  const dropped = parts.rest.slice(0, boundary);
-  if (dropped.length === 0) {
+  const toKeepRaw = parts.rest.slice(boundary);
+  const droppedRaw = parts.rest.slice(0, boundary);
+  if (droppedRaw.length === 0) {
+    return { messages: messages.slice(), droppedCount: 0 };
+  }
+
+  const folded = foldRollingSummaries(droppedRaw, toKeepRaw);
+  if (folded.toSummarize.length === 0) {
     return { messages: messages.slice(), droppedCount: 0 };
   }
 
   let summary: string;
   try {
-    summary = await summarize(dropped);
+    summary = await summarize(folded.toSummarize);
   } catch (err) {
     // COMMIT-OR-DISCARD: refuse, leaving history untouched. Never
     // silently fall back to dropping context unreplaced.
@@ -179,25 +284,13 @@ export async function compactMessagesWithSummary(
   }
   const out: Message[] = [];
   if (parts.system) out.push(parts.system);
-  {
-    // Insert the summary as a USER message, NOT a system
-    // message: `Agent.run()` treats the presence of ANY system
-    // message as "the system prompt is already installed" and
-    // would skip appending the real system prompt on the next
-    // turn. A labeled user block carries the context without
-    // conflicting with the system prompt.
-    out.push({
-      role: "user",
-      content: [
-        {
-          type: "text",
-          text: `The following earlier context was summarized away:\n${summary.trim()}`,
-        },
-      ],
-    });
-  }
-  for (const m of toKeep) out.push(m);
-  return { messages: out, droppedCount: dropped.length };
+  // Single rolling summary block (replaces any prior stacked summaries).
+  out.push(makeRollingSummaryMessage(summary));
+  for (const m of folded.kept) out.push(m);
+  return {
+    messages: out,
+    droppedCount: droppedRaw.length + folded.priorSummaryCount,
+  };
 }
 
 /** The result of a budget-based compaction. */
@@ -242,6 +335,64 @@ export function compactMessagesBudget(
     messages: r.kept,
     droppedCount: r.dropped.length,
     totalTokensAfter: r.totalTokensAfter,
+    overBudget: r.overBudget,
+  };
+}
+
+/**
+ * Budget compact that summarizes the dropped prefix (and folds prior
+ * rolling summaries) instead of silent drop-only truncation.
+ */
+export async function compactMessagesBudgetWithSummary(
+  messages: ReadonlyArray<Message>,
+  budget: number,
+  summarize: (dropped: ReadonlyArray<Message>) => Promise<string>,
+): Promise<CompactBudgetResult & { refusedReason?: string }> {
+  const r: DroppablePrefixResult = selectDroppablePrefix(messages, budget);
+  if (r.dropped.length === 0) {
+    return {
+      messages: r.kept,
+      droppedCount: 0,
+      totalTokensAfter: r.totalTokensAfter,
+      overBudget: r.overBudget,
+    };
+  }
+  const folded = foldRollingSummaries(r.dropped, r.kept);
+  let summary: string;
+  try {
+    summary = await summarize(folded.toSummarize);
+  } catch (err) {
+    return {
+      messages: messages.slice(),
+      droppedCount: 0,
+      totalTokensAfter: r.totalTokensAfter,
+      overBudget: r.overBudget,
+      refusedReason: `summarization failed: ${(err as Error).message ?? String(err)}`,
+    };
+  }
+  if (summary.trim().length === 0) {
+    return {
+      messages: messages.slice(),
+      droppedCount: 0,
+      totalTokensAfter: r.totalTokensAfter,
+      overBudget: r.overBudget,
+      refusedReason:
+        "summarization produced an empty summary; refusing to drop context " +
+        "with nothing to replace it",
+    };
+  }
+  const out: Message[] = [];
+  const sys =
+    folded.kept[0]?.role === "system" ? folded.kept[0] : undefined;
+  const rest = sys !== undefined ? folded.kept.slice(1) : folded.kept;
+  if (sys !== undefined) out.push(sys);
+  out.push(makeRollingSummaryMessage(summary));
+  for (const m of rest) out.push(m);
+
+  return {
+    messages: out,
+    droppedCount: r.dropped.length + folded.priorSummaryCount,
+    totalTokensAfter: totalTokens(out),
     overBudget: r.overBudget,
   };
 }

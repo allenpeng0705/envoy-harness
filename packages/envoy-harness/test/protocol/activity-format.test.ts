@@ -72,4 +72,46 @@ describe("traceEventToActivity", () => {
     expect(a.summary).toBe("listed 12 entries");
     expect(a.resultPreview!.length).toBeLessThanOrEqual(240);
   });
+
+  it("summarizes cost_snapshot with warn tag", () => {
+    const a = traceEventToActivity({
+      kind: "cost_snapshot",
+      ts: "2026-01-01T00:00:00.000Z",
+      spentUsd: 4.1,
+      ceilingUsd: 5,
+      warnAtUsd: 4,
+      level: "warn",
+      inputTokens: 1000,
+      outputTokens: 200,
+    });
+    expect(a.kind).toBe("cost_snapshot");
+    expect(a.summary).toContain("(warn)");
+    expect(a.summary).toContain("4.1000");
+    expect(a.costUsd).toBe(4.1);
+  });
+
+  it("summarizes context_compact", () => {
+    const a = traceEventToActivity({
+      kind: "context_compact",
+      ts: "2026-01-01T00:00:00.000Z",
+      strategy: "budget",
+      beforeTokens: 120_000,
+      afterTokens: 58_000,
+      droppedCount: 40,
+    });
+    expect(a.kind).toBe("context_compact");
+    expect(a.summary).toContain("budget");
+    expect(a.summary).toContain("120000→58000");
+  });
+
+  it("marks hint errors distinctly", () => {
+    const a = traceEventToActivity({
+      kind: "error",
+      ts: "2026-01-01T00:00:00.000Z",
+      iteration: 1,
+      message: "empty model response — retrying",
+      severity: "hint",
+    });
+    expect(a.summary.startsWith("hint —")).toBe(true);
+  });
 });

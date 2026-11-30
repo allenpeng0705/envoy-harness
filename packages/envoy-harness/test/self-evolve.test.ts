@@ -135,6 +135,24 @@ describe("buildHypothesisPrompt (contamination guard)", () => {
     expect(prompt).not.toMatch(/rubric/i);
     expect(prompt).not.toMatch(/frozen/i);
   });
+
+  it("includes scored feedback signals (no raw notes)", () => {
+    const prompt = buildHypothesisPrompt({
+      currentRules: SAMPLE_RULES,
+      recentFailures: [],
+      feedbackSignals: [
+        {
+          polarity: "down",
+          score: -1,
+          sessionId: "s1",
+          ts: "2026-08-18T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(prompt).toContain("User feedback signals");
+    expect(prompt).toContain('"polarity": "down"');
+    expect(prompt).not.toContain("secret note text");
+  });
 });
 
 // ---------------------------------------------------------------------------

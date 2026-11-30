@@ -42,10 +42,18 @@ export function agentsMdSection(
     order: -100,
     text: async () => {
       try {
+        const { loadUserAgentsMdDocs } = await import(
+          "../agents-md/discover.js"
+        );
+        const userDocs =
+          options.userDocs !== undefined
+            ? options.userDocs
+            : await loadUserAgentsMdDocs();
         const loaded = await discoverAgentsMd({
           cwd,
           ...options,
           fallbackFilenames,
+          userDocs,
         });
         return loaded.assembled;
       } catch {

@@ -28,6 +28,10 @@ export interface ScriptedResponse {
   content: ModelResponse["content"];
   /** Override the inferred stop reason. Default: end_turn if no tool calls, else tool_use. */
   stopReason?: ModelResponse["stopReason"];
+  /** Optional usage for cost attribution tests. */
+  usage?: ModelResponse["usage"];
+  /** Optional model id for pricing. */
+  model?: string;
 }
 
 /** A scripted error to throw at a specific call. */
@@ -86,6 +90,8 @@ export class FakeModel implements ModelAdapter {
     return {
       content: entry.content,
       stopReason,
+      ...(entry.usage !== undefined ? { usage: entry.usage } : {}),
+      ...(entry.model !== undefined ? { model: entry.model } : {}),
     };
   }
 }

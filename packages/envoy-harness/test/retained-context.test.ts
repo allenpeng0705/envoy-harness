@@ -53,7 +53,7 @@ describe("RetainedContextStore", () => {
 });
 
 describe("Agent.compact preserves retained context", () => {
-  it("re-injects retained facts after drop-oldest compact", () => {
+  it("re-injects retained facts after drop-oldest compact", async () => {
     const session = new InMemorySession(newSessionId(), {
       cwd: "/tmp",
       startedAt: new Date().toISOString(),
@@ -74,7 +74,7 @@ describe("Agent.compact preserves retained context", () => {
       text: "API key is in .env.local",
       kind: "fact",
     });
-    agent.compact(2);
+    await agent.compact(2);
 
     const texts = session.messages.flatMap((m) =>
       m.content

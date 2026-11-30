@@ -50,7 +50,6 @@ import * as path from "node:path";
 import type { ContentBlock } from "../tools/index.js";
 import type { ModelResponse } from "../model.js";
 import type { Agent, AgentResult } from "../agent.js";
-import { MCP_TOOL_PREFIX } from "../mcp/types.js";
 import { injectEphemeralUserContext } from "../context/ephemeral-user-context.js";
 import { assembleTurnContext } from "../context/turn-context.js";
 import {
@@ -79,6 +78,10 @@ import {
   withRetry,
   type RetryPolicy,
 } from "../llm/retry.js";
+import { totalTokens } from "../context/budget.js";
+import { wouldExceedCostCeiling } from "../cost.js";
+import { compactMessagesBudget } from "./compact.js";
+import { summarizeDroppedMessages } from "../protocol/session-ops.js";
 
 /** Injected when a phase has ≤2 iterations left. */
 const NEAR_BUDGET_HINT =
@@ -97,6 +100,102 @@ const LAST_PHASE_HINT =
   "[system] This is the final continuation phase. Synthesize a complete answer " +
   "from evidence gathered so far. Use the task tool only if a short focused " +
   "slice is still required. Do not restart exploration of the whole tree.";
+
+/**
+ * When estimated transcript tokens exceed the auto-compact threshold,
+ * shrink with budget compact (once per model call). Escalates to a
+ * short summary compact if the system message alone is over budget.
+ */
+async function maybeAutoCompact(agent: Agent): Promise<void> {
+  const threshold = agent.autoCompactThresholdTokens;
+  if (threshold <= 0) return;
+  const beforeTokens = totalTokens(agent.session.messages);
+  if (beforeTokens <= threshold) return;
+
+  const keepTokens = Math.min(agent.autoCompactKeepTokens, threshold);
+  // Dry-run first: if budget alone cannot fit (system over keep),
+  // escalate to LLM summary WITHOUT applying the destructive budget
+  // drop first (that would discard the causal context we need to summarize).
+  const preview = compactMessagesBudget(agent.session.messages, keepTokens);
+  if (!preview.overBudget) {
+    if (preview.droppedCount === 0) return;
+    let budgeted;
+    try {
+      // Budget + summarize dropped prefix (not silent drop-only).
+      budgeted = await agent.compactWithBudget(keepTokens, (dropped) =>
+        summarizeDroppedMessages(agent, dropped),
+      );
+    } catch (err) {
+      agent.emit({
+        kind: "error",
+        ts: new Date().toISOString(),
+        iteration: -1,
+        message: `auto-compact budget refused: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        severity: "hint",
+      });
+      return;
+    }
+    if (budgeted.droppedCount > 0) {
+      agent.emit({
+        kind: "context_compact",
+        ts: new Date().toISOString(),
+        strategy: "budget",
+        beforeTokens,
+        afterTokens: budgeted.totalTokensAfter,
+        droppedCount: budgeted.droppedCount,
+      });
+      agent.session.recordEvent?.({
+        _kind: "event",
+        kind: "compact",
+        at: new Date().toISOString(),
+        detail: `auto:budget+summary:keep=${keepTokens}:dropped=${budgeted.droppedCount}`,
+      });
+      // Durability barrier: model already saw the shorter context.
+      // (compactWithBudget+summarize also flushes; this is belt-and-suspenders.)
+      await agent.flushSession();
+    }
+    return;
+  }
+
+  const beforeSummary = totalTokens(agent.session.messages);
+  // Keep a short recent window; summarize the dropped prefix.
+  const summaryKeep = 4;
+  try {
+    await agent.compactWithSummary(summaryKeep, (dropped) =>
+      summarizeDroppedMessages(agent, dropped),
+    );
+  } catch (err) {
+    // Commit-or-discard: leave history unchanged; surface as a hint.
+    agent.emit({
+      kind: "error",
+      ts: new Date().toISOString(),
+      iteration: -1,
+      message: `auto-compact summary refused: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+      severity: "hint",
+    });
+    return;
+  }
+  const afterSummary = totalTokens(agent.session.messages);
+  agent.emit({
+    kind: "context_compact",
+    ts: new Date().toISOString(),
+    strategy: "summary",
+    beforeTokens: beforeSummary,
+    afterTokens: afterSummary,
+    droppedCount: Math.max(0, beforeSummary - afterSummary),
+  });
+  agent.session.recordEvent?.({
+    _kind: "event",
+    kind: "compact",
+    at: new Date().toISOString(),
+    detail: `auto:summary:keep=${summaryKeep}`,
+  });
+  await agent.flushSession();
+}
 
 /**
  * Run the agent's turn loop. Reads from the
@@ -171,6 +270,27 @@ async function runAgentTurn(
     ]);
   }
 
+  // Setup + SessionStart once per logical session.
+  // After system so hook context sits under the stable prefix.
+  {
+    const startup = await agent.ensureStartupHooks();
+    if (startup.blocked !== undefined) {
+      const note: ContentBlock = {
+        type: "text",
+        text: `[blocked] startup hook refused: ${startup.blocked}`,
+      };
+      agent.emit({
+        kind: "error",
+        ts: new Date().toISOString(),
+        iteration: 0,
+        message: `startup hook blocked the session: ${startup.blocked}`,
+      });
+      // Do not append to the transcript — a durable assistant note would
+      // make the next run look like a resume and skip Setup forever.
+      return agent.makeResult([note], "aborted", 0);
+    }
+  }
+
   // DeepSeek/Codex: inject skill catalog + memory index + plan
   // as a user-role fragment before the actual user prompt.
   const plan =
@@ -181,6 +301,8 @@ async function runAgentTurn(
   const turnCtx = await assembleTurnContext({
     cwd: agent.cwd,
     signal: agent.abortSignal,
+    messages: agent.session.messages,
+    injectedCitationKeys: agent.injectedCitationKeys,
     ...(agent.memoryStore !== undefined
       ? { memoryStore: agent.memoryStore }
       : {}),
@@ -204,25 +326,23 @@ async function runAgentTurn(
           .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
           .map((b) => b.text)
           .join("\n");
-  {
-    const { blocked } = await fireUserPromptSubmit(agent.hooks, {
-      sessionId: agent.session.id,
-      prompt: promptText,
+  const userPromptSubmit = await fireUserPromptSubmit(agent.hooks, {
+    sessionId: agent.session.id,
+    prompt: promptText,
+  });
+  if (userPromptSubmit.blocked !== undefined) {
+    const note: ContentBlock = {
+      type: "text",
+      text: `[blocked] UserPromptSubmit hook rejected this prompt: ${userPromptSubmit.blocked}`,
+    };
+    agent.emit({
+      kind: "error",
+      ts: new Date().toISOString(),
+      iteration: 0,
+      message: `UserPromptSubmit hook blocked the prompt: ${userPromptSubmit.blocked}`,
     });
-    if (blocked !== undefined) {
-      const note: ContentBlock = {
-        type: "text",
-        text: `[blocked] UserPromptSubmit hook rejected this prompt: ${blocked}`,
-      };
-      agent.emit({
-        kind: "error",
-        ts: new Date().toISOString(),
-        iteration: 0,
-        message: `UserPromptSubmit hook blocked the prompt: ${blocked}`,
-      });
-      agent.session.appendMessage("assistant", [note]);
-      return agent.makeResult([note], "aborted", 0);
-    }
+    agent.session.appendMessage("assistant", [note]);
+    return agent.makeResult([note], "aborted", 0);
   }
 
   // Add-on F — input guard (next to UserPromptSubmit; fail-open).
@@ -322,10 +442,20 @@ async function runAgentTurn(
       agent.session.appendMessage("user", [...prompt]);
     }
   }
+  // Durable hook context after the human prompt (hidden from chat UI).
+  if (userPromptSubmit.context.length > 0) {
+    agent.session.appendMessage("user", [
+      { type: "text", text: userPromptSubmit.context },
+    ]);
+  }
   // Admit pending followup/steer/inject (DeepSeek turn-start claim).
   agent.flushInbox("turn-start");
 
   agent.clearTurnHints();
+
+  // Bridge MCP clients into ToolRegistry when the host only set
+  // mcpClients (no ghost catalog stubs — real governed tools only).
+  await agent.ensureMcpToolsBridged();
 
   // F9.4: emit agent_start. The model name is the best
   // guess we have (the agent doesn't know which model
@@ -341,37 +471,6 @@ async function runAgentTurn(
     cwd: agent.cwd,
     tools: agent.tools.list().map((t) => t.name),
   });
-
-  // T3.3: collect MCP tools (if any) for the model.
-  // Each MCP tool appears in the model's tool list
-  // as `mcp__<server>__<tool>`. The ToolExecutor
-  // routes calls to these names back to the right
-  // client. The `execute` here is a stub that
-  // should never be called (the executor's
-  // `executeMcpCall` branch fires first for any
-  // name starting with `mcp__`); it exists only
-  // to satisfy the `Tool` interface contract.
-  const mcpTools = agent.mcpClients
-    ? await agent.mcpClients.collectTools()
-    : [];
-  // Dedup: a tool registered in the ToolRegistry via the
-  // `registerMcpTools` bridge is already in the model's tool list
-  // (and governed by hooks/permissions); don't expose it twice.
-  const registryToolNames = new Set(
-    agent.tools.list().map((t) => t.name),
-  );
-  const mcpToolDefinitions = mcpTools.map((t) => ({
-    name: `${MCP_TOOL_PREFIX}${t.serverName}__${t.name}`,
-    description: t.description,
-    parameters: t.inputSchema,
-    execute: async () => {
-      throw new Error(
-        `MCP tool ${t.serverName}/${t.name}: execute() was called directly; the ToolExecutor should have routed this call.`,
-      );
-    },
-  })).filter(
-    (def) => !registryToolNames.has(def.name),
-  );
 
   void turnId;
   /** Model calls in the current phase (bounded by `maxIterations`). */
@@ -450,7 +549,7 @@ async function runAgentTurn(
         turnId,
         iteration: iterations,
         filterTools: (tools) =>
-          [...tools, ...mcpToolDefinitions].filter((t) => {
+          tools.filter((t) => {
             if (
               collaborationModeBlockReason(
                 agent.session.getCollaborationMode().kind,
@@ -481,6 +580,10 @@ async function runAgentTurn(
       previousStep = step;
 
       const toolsForModel = step.tools;
+      // Token control: shrink oversized transcripts before the next
+      // model call (at most once per iteration via threshold check).
+      await maybeAutoCompact(agent);
+
       // DURABILITY BARRIER. Everything the model is about to see must be
       // on disk before it acts on it again: if we crash after this
       // request, a resume must replay the exact transcript the model was
@@ -494,6 +597,7 @@ async function runAgentTurn(
             ts: new Date().toISOString(),
             iteration: iterations,
             message: `session persistence failed — refusing to continue: ${durable.message}`,
+            severity: "failure",
           });
           const note: ContentBlock = {
             type: "text",
@@ -514,6 +618,47 @@ async function runAgentTurn(
       // the most common way a long run dies. Retry them with bounded
       // exponential backoff before surfacing an error to the user; a
       // non-transient failure (bad request, auth) is never retried.
+      // Pre-call spend admission: refuse before complete() when the
+      // ceiling is already hit or input-token cost alone would exceed it.
+      if (agent.maxCostUsd !== undefined) {
+        const spent = agent.costTracker.total();
+        const inputEst = totalTokens(messagesForModel);
+        if (
+          wouldExceedCostCeiling({
+            spentUsd: spent.costUsd,
+            ceilingUsd: agent.maxCostUsd,
+            model: agent.costTracker.currentModel,
+            estimatedInputTokens: inputEst,
+          })
+        ) {
+          const reason =
+            `max-cost-usd pre-call refuse: $${spent.costUsd.toFixed(4)}` +
+            ` (est. input ${inputEst} tok) would exceed $${agent.maxCostUsd}`;
+          agent.emit({
+            kind: "cost_snapshot",
+            ts: new Date().toISOString(),
+            spentUsd: spent.costUsd,
+            ceilingUsd: agent.maxCostUsd,
+            ...(agent.warnAtUsd !== undefined
+              ? { warnAtUsd: agent.warnAtUsd }
+              : {}),
+            level: "exceeded",
+            inputTokens: spent.inputTokens,
+            outputTokens: spent.outputTokens,
+            ...(spent.cacheReadTokens > 0
+              ? { cacheReadTokens: spent.cacheReadTokens }
+              : {}),
+          });
+          agent.abortController.abort(reason);
+          const note: ContentBlock = {
+            type: "text",
+            text: `[aborted] ${reason}`,
+          };
+          agent.session.appendMessage("assistant", [note]);
+          return agent.makeResult([note], "aborted", iterations);
+        }
+      }
+
       const retryPolicy: RetryPolicy = step.retryPolicy ?? DEFAULT_RETRY_POLICY;
       response = await withRetry({
         signal: agent.abortController.signal,
@@ -536,6 +681,7 @@ async function runAgentTurn(
             message:
               `transient model failure (${failure.class}); retry ` +
               `${decision.retryNumber}/${retryPolicy.maxRetries} in ${decision.delayMs}ms — ${decision.reason}`,
+            severity: "hint",
           });
           // Durable: the trace above is disabled by default
           // (`NullTracer`), so without this a session that survived a
@@ -605,6 +751,7 @@ async function runAgentTurn(
         ts: new Date().toISOString(),
         iteration: iterations,
         message: "empty model response — retrying with a hint",
+        severity: "hint",
       });
       continue;
     }
@@ -622,9 +769,29 @@ async function runAgentTurn(
         {
           inputTokens: response.usage.inputTokens,
           outputTokens: response.usage.outputTokens,
+          ...(response.usage.cacheReadTokens !== undefined
+            ? { cacheReadTokens: response.usage.cacheReadTokens }
+            : {}),
         },
         response.model,
       );
+      const total = agent.costTracker.total();
+      const level = agent.costTracker.snapshotLevel();
+      agent.emit({
+        kind: "cost_snapshot",
+        ts: new Date().toISOString(),
+        spentUsd: total.costUsd,
+        ...(agent.maxCostUsd !== undefined
+          ? { ceilingUsd: agent.maxCostUsd }
+          : {}),
+        ...(agent.warnAtUsd !== undefined ? { warnAtUsd: agent.warnAtUsd } : {}),
+        level,
+        inputTokens: total.inputTokens,
+        outputTokens: total.outputTokens,
+        ...(total.cacheReadTokens > 0
+          ? { cacheReadTokens: total.cacheReadTokens }
+          : {}),
+      });
     }
 
     // 1c. F7.5: cost cap. After every usage attribution, check
@@ -635,6 +802,21 @@ async function runAgentTurn(
       const total = agent.costTracker.total();
       if (total.costUsd > agent.maxCostUsd) {
         const reason = `max-cost-usd exceeded: $${total.costUsd.toFixed(4)} > $${agent.maxCostUsd}`;
+        agent.emit({
+          kind: "cost_snapshot",
+          ts: new Date().toISOString(),
+          spentUsd: total.costUsd,
+          ceilingUsd: agent.maxCostUsd,
+          ...(agent.warnAtUsd !== undefined
+            ? { warnAtUsd: agent.warnAtUsd }
+            : {}),
+          level: "exceeded",
+          inputTokens: total.inputTokens,
+          outputTokens: total.outputTokens,
+          ...(total.cacheReadTokens > 0
+            ? { cacheReadTokens: total.cacheReadTokens }
+            : {}),
+        });
         agent.abortController.abort(reason);
         // Surface the abort reason in the transcript AND the
         // result content so the model/user sees why the run

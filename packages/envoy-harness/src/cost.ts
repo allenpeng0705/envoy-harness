@@ -5,30 +5,14 @@
  * model and a token count, how much does this cost?" plus a
  * `CostTracker` that accumulates usage across a run.
  *
- * **Why is this in its own module?** the design puts cost
- * tracking on the PostToolUse hook (so cost is attributed
- * to the call that produced it). v0 has cost as a first-class
- * field on `AgentResult.metrics`; the hook can populate it
- * by inspecting the model's last response. Keeping the math
- * in a separate module means a unit test verifies the math,
- * not the hook.
+ * **Cache tokens:** when an adapter reports `cacheReadTokens`,
+ * they are priced at the model's **input** USD/MTok rate
+ * (prompt-cache hits are billed as input at the provider's
+ * cache rate; we approximate with the table's input price).
  *
- * **Pricing table:** the `DEFAULT_PRICING` is a static table
- * (USD per million tokens, input + output). Real-world
- * pricing changes often; v0 ships a baseline that the
- * operator can override via `CostTracker({ pricing })`. A
- * future chunk can plug in a live pricing source.
- *
- * **v0 simplification:** we don't track cache tokens
- * (Anthropic) or reasoning tokens (o1). The `usage` shape
- * is intentionally minimal: `inputTokens + outputTokens`.
- * A future chunk can extend the type and the pricing math
- * if needed.
- *
- * **Stability:** `TokenPrice`, `DEFAULT_PRICING`,
- * `computeCost`, and `CostTracker` are the public API. New
- * model entries are additive; removing one is a major
- * version bump (callers may rely on it).
+ * **Warn band:** when `warnAtUsd` is set, the first crossing
+ * flips `warnFired` so hosts can emit a one-shot `cost_snapshot`
+ * with `level: "warn"` without spamming every subsequent call.
  */
 
 // ---------------------------------------------------------------------------
@@ -46,32 +30,23 @@ export interface TokenPrice {
 /**
  * A static pricing table for the providers we support in v0.
  * Numbers are USD per million tokens, as of 2026.
- *
- * **Override at construction:** `CostTracker({ pricing })`
- * lets the operator pass a custom table. The default is a
- * snapshot; pricing in production is a separate concern
- * (live pricing source, billing dashboard, etc.).
- *
- * **Why a Record (not a Map):** `Record<string, TokenPrice>`
- * is JSON-serializable (cost may want to dump the table to
- * the scoreboard for the audit trail). Maps aren't.
  */
 export const DEFAULT_PRICING: Record<string, TokenPrice> = {
   // OpenAI
-  "gpt-4o":         { inputUsdPerMTok: 2.5,  outputUsdPerMTok: 10.0 },
-  "gpt-4o-mini":    { inputUsdPerMTok: 0.15, outputUsdPerMTok: 0.6 },
-  "gpt-4.1":        { inputUsdPerMTok: 2.0,  outputUsdPerMTok: 8.0 },
-  "gpt-4.1-mini":   { inputUsdPerMTok: 0.4,  outputUsdPerMTok: 1.6 },
-  "gpt-5":          { inputUsdPerMTok: 5.0,  outputUsdPerMTok: 20.0 },
+  "gpt-4o": { inputUsdPerMTok: 2.5, outputUsdPerMTok: 10.0 },
+  "gpt-4o-mini": { inputUsdPerMTok: 0.15, outputUsdPerMTok: 0.6 },
+  "gpt-4.1": { inputUsdPerMTok: 2.0, outputUsdPerMTok: 8.0 },
+  "gpt-4.1-mini": { inputUsdPerMTok: 0.4, outputUsdPerMTok: 1.6 },
+  "gpt-5": { inputUsdPerMTok: 5.0, outputUsdPerMTok: 20.0 },
   // Anthropic
-  "claude-sonnet-4-6": { inputUsdPerMTok: 3.0,  outputUsdPerMTok: 15.0 },
-  "claude-haiku-4":    { inputUsdPerMTok: 1.0,  outputUsdPerMTok: 5.0 },
-  "claude-opus-4":     { inputUsdPerMTok: 15.0, outputUsdPerMTok: 75.0 },
+  "claude-sonnet-4-6": { inputUsdPerMTok: 3.0, outputUsdPerMTok: 15.0 },
+  "claude-haiku-4": { inputUsdPerMTok: 1.0, outputUsdPerMTok: 5.0 },
+  "claude-opus-4": { inputUsdPerMTok: 15.0, outputUsdPerMTok: 75.0 },
   // DeepSeek
-  "deepseek-chat":     { inputUsdPerMTok: 0.14, outputUsdPerMTok: 0.28 },
+  "deepseek-chat": { inputUsdPerMTok: 0.14, outputUsdPerMTok: 0.28 },
   "deepseek-reasoner": { inputUsdPerMTok: 0.14, outputUsdPerMTok: 0.28 },
   // Local / unknown (treated as $0)
-  "local":             { inputUsdPerMTok: 0, outputUsdPerMTok: 0 },
+  local: { inputUsdPerMTok: 0, outputUsdPerMTok: 0 },
 };
 
 // ---------------------------------------------------------------------------
@@ -80,27 +55,48 @@ export const DEFAULT_PRICING: Record<string, TokenPrice> = {
 
 /**
  * Compute the USD cost for a single request. Returns 0 when
- * the model is unknown to the pricing table (graceful default
- * for local models and future providers not yet priced).
+ * the model is unknown to the pricing table.
  *
- * **The math:** `cost = (inputTokens / 1e6) * inputUsdPerMTok
- * + (outputTokens / 1e6) * outputUsdPerMTok`. Both halves
- * rounded to 6 decimal places (sub-cent precision is enough
- * for the dashboard; full precision would expose floating-point
- * noise in the JSON).
+ * Cache-read tokens (optional) are billed at the **input** rate.
  */
 export function computeCost(
   model: string,
   inputTokens: number,
   outputTokens: number,
   pricing: Record<string, TokenPrice> = DEFAULT_PRICING,
+  cacheReadTokens = 0,
 ): number {
   const price = pricing[model];
   if (!price) return 0;
-  const inputCost = (inputTokens / 1_000_000) * price.inputUsdPerMTok;
+  const inputCost =
+    ((inputTokens + cacheReadTokens) / 1_000_000) * price.inputUsdPerMTok;
   const outputCost = (outputTokens / 1_000_000) * price.outputUsdPerMTok;
-  // Round to 6 decimal places (sub-cent).
   return Math.round((inputCost + outputCost) * 1e6) / 1e6;
+}
+
+/** Default warn threshold as a fraction of the hard ceiling. */
+export const DEFAULT_WARN_AT_FRACTION = 0.8;
+
+/**
+ * Pre-call admission: true when spent is already at/over the ceiling,
+ * or when input-token cost alone would push spend over the ceiling
+ * (output tokens unknown — optimistic lower bound).
+ */
+export function wouldExceedCostCeiling(opts: {
+  spentUsd: number;
+  ceilingUsd: number;
+  model: string;
+  estimatedInputTokens: number;
+  pricing?: Record<string, TokenPrice>;
+}): boolean {
+  if (opts.spentUsd >= opts.ceilingUsd) return true;
+  const incremental = computeCost(
+    opts.model,
+    Math.max(0, opts.estimatedInputTokens),
+    0,
+    opts.pricing ?? DEFAULT_PRICING,
+  );
+  return opts.spentUsd + incremental > opts.ceilingUsd;
 }
 
 // ---------------------------------------------------------------------------
@@ -113,6 +109,8 @@ export interface Usage {
   inputTokens: number;
   /** Tokens in the response (completion). */
   outputTokens: number;
+  /** Prompt-cache read tokens (OpenAI-style), if reported. */
+  cacheReadTokens?: number;
 }
 
 /** The accumulated state of a run. */
@@ -121,127 +119,139 @@ export interface RunCost {
   outputTokens: number;
   /** USD cost summed across all addUsage() calls. */
   costUsd: number;
+  /** Accumulated cache-read tokens (0 when none reported). */
+  cacheReadTokens: number;
+}
+
+export interface CostTrackerOptions {
+  model: string;
+  pricing?: Record<string, TokenPrice>;
+  /** Soft warn threshold in USD (does not stop the run). */
+  warnAtUsd?: number;
+  /** Hard ceiling in USD (loop aborts when exceeded). */
+  ceilingUsd?: number;
 }
 
 /**
  * Accumulates usage across a run and computes total cost.
- * Used by the Agent loop: each model call adds its usage;
- * the AgentResult carries the final totals.
- *
- * **Why a class?** the loop calls `addUsage` multiple times
- * (one per model call). A class encapsulates the running
- * totals; the alternative (passing totals through the loop
- * state) is more error-prone.
- *
- * **Why is the model name configurable?** different
- * models in the same run (unlikely in v0, possible with
- * tool-call handoff in Phase 2) have different prices. The
- * tracker remembers the current model so each addUsage
- * uses the right pricing.
  */
 export class CostTracker {
   private inputTokens = 0;
   private outputTokens = 0;
+  private cacheReadTokens = 0;
   private costUsd = 0;
   private model: string;
   private pricing: Record<string, TokenPrice>;
+  private warnAtUsd: number | undefined;
+  private ceilingUsd: number | undefined;
+  private warnFired = false;
 
-  constructor(options: {
-    model: string;
-    pricing?: Record<string, TokenPrice>;
-  }) {
+  constructor(options: CostTrackerOptions) {
     this.model = options.model;
     this.pricing = options.pricing ?? DEFAULT_PRICING;
+    this.warnAtUsd = options.warnAtUsd;
+    this.ceilingUsd = options.ceilingUsd;
   }
 
-  /**
-   * Add a usage event. Updates the running totals and the
-   * accumulated cost. Unknown models contribute 0 cost but
-   * the tokens are still counted.
-   */
-  /**
-   * The model name this tracker was constructed with.
-   * Read-only. The agent emits this in the `agent_start`
-   * trace event; the actual model may be different if
-   * `addUsage` was called with a `modelOverride`.
-   */
   get currentModel(): string {
     return this.model;
   }
 
-  addUsage(usage: Usage, modelOverride?: string): void {
-    this.inputTokens += usage.inputTokens;
-    this.outputTokens += usage.outputTokens;
-    const model = modelOverride ?? this.model;
-    this.costUsd += computeCost(
-      model,
-      usage.inputTokens,
-      usage.outputTokens,
-      this.pricing,
-    );
+  getWarnAtUsd(): number | undefined {
+    return this.warnAtUsd;
+  }
+
+  getCeilingUsd(): number | undefined {
+    return this.ceilingUsd;
+  }
+
+  /** Whether the soft warn band has already been signaled. */
+  hasWarned(): boolean {
+    return this.warnFired;
   }
 
   /**
-   * F10.5: add a sub-agent's cost to the parent's
-   * `CostTracker`. The sub-agent already tracked
-   * its own tokens (in its own `CostTracker`);
-   * this just adds the resulting USD cost to the
-   * parent's running total. No tokens are
-   * attributed here (they live in the sub-agent's
-   * tracker; the parent only sees the sum).
-   *
-   * **Why a separate method (not `addUsage` with
-   * zero tokens):** the sub-agent's tokens are
-   * NOT the parent's tokens. Adding them to the
-   * parent's `inputTokens` / `outputTokens`
-   * would double-count. The sub-agent's cost is
-   * a derived number (sum of its own token-costs
-   * for its own model); the parent just adds the
-   * derived number.
-   *
-   * **Where it's called:** the parent's `task`
-   * tool, after the `MeshSubmitter` returns. The
-   * tool's `onSubagentComplete` callback (set
-   * by the parent's `Agent` constructor) calls
-   * `costTracker.addSubagentCost(result.costUsd)`.
-   * For F10.4.1 fan-out, the callback receives the
-   * aggregated result (with summed `costUsd`), so
-   * the parent adds the sum of N sub-agents.
-   *
-   * **Why additive, not a new field on `RunCost`:**
-   * the parent's `RunCost.costUsd` already means
-   * "total USD cost the parent spent". Sub-agent
-   * cost is part of that — the parent spent USD
-   * to spawn the sub-agent (even if indirectly,
-   * via the sub-agent's model). The host's
-   * `AgentResult.metrics.costUsd` already exposes
-   * this; F10.5 just makes the number correct.
+   * Configure / update warn + ceiling (e.g. after Agent options resolve).
+   * Does not reset the soft-warn latch (`warnFired`).
    */
+  setBudget(opts: { warnAtUsd?: number; ceilingUsd?: number }): void {
+    if (opts.warnAtUsd !== undefined) this.warnAtUsd = opts.warnAtUsd;
+    if (opts.ceilingUsd !== undefined) this.ceilingUsd = opts.ceilingUsd;
+  }
+
+  addUsage(usage: Usage, modelOverride?: string): void {
+    const cache = usage.cacheReadTokens ?? 0;
+    this.inputTokens += usage.inputTokens;
+    this.outputTokens += usage.outputTokens;
+    this.cacheReadTokens += cache;
+    // Bill this call at the override (or current) model. Only advance
+    // currentModel when the override is in the pricing table so unknown
+    // response.model values do not zero out later pre-call admission.
+    const billed =
+      modelOverride !== undefined && modelOverride.length > 0
+        ? modelOverride
+        : this.model;
+    if (
+      modelOverride !== undefined &&
+      modelOverride.length > 0 &&
+      Object.prototype.hasOwnProperty.call(this.pricing, modelOverride)
+    ) {
+      this.model = modelOverride;
+    }
+    this.costUsd += computeCost(
+      billed,
+      usage.inputTokens,
+      usage.outputTokens,
+      this.pricing,
+      cache,
+    );
+  }
+
   addSubagentCost(costUsd: number): void {
     this.costUsd += costUsd;
   }
 
-  /**
-   * Switch the model used for pricing. Use when a run
-   * legitimately uses more than one model (rare in v0).
-   */
   setModel(model: string): void {
     this.model = model;
   }
 
-  /** The current totals. */
   total(): RunCost {
     return {
       inputTokens: this.inputTokens,
       outputTokens: this.outputTokens,
       costUsd: this.costUsd,
+      cacheReadTokens: this.cacheReadTokens,
     };
   }
 
-  /** Reset the tracker (for reuse across runs). */
+  /**
+   * Snapshot level for the next `cost_snapshot` emit.
+   * Marks warn as fired on first warn crossing.
+   */
+  snapshotLevel(): "info" | "warn" | "exceeded" {
+    if (
+      this.ceilingUsd !== undefined &&
+      this.costUsd > this.ceilingUsd
+    ) {
+      return "exceeded";
+    }
+    if (
+      this.warnAtUsd !== undefined &&
+      this.costUsd >= this.warnAtUsd
+    ) {
+      if (!this.warnFired) {
+        this.warnFired = true;
+        return "warn";
+      }
+    }
+    return "info";
+  }
+
   reset(): void {
     this.inputTokens = 0;
     this.outputTokens = 0;
+    this.cacheReadTokens = 0;
     this.costUsd = 0;
+    this.warnFired = false;
   }
 }

@@ -121,17 +121,30 @@ export function spawnBackgroundSubagent(
       ? { outputLimitBytes: options.outputLimitBytes }
       : {}),
     run: () => {
+      // Child turn results carry cumulative session costUsd. Fold only
+      // the delta into the parent so multi-turn continuable children
+      // cannot double-charge maxCostUsd.
+      let chargedCostUsd = 0;
       handle = options.submitter.submitContinuable(options.input, {
         autoSettleAfterIdle: mode === "one-shot",
         onTurn: (result) => {
           try {
-            options.onResult?.(result);
+            const delta = Math.max(0, result.costUsd - chargedCostUsd);
+            chargedCostUsd = result.costUsd;
+            options.onResult?.(
+              delta === result.costUsd
+                ? result
+                : { ...result, costUsd: delta },
+            );
           } catch {
             // A host callback must not break the child.
           }
         },
         ...(options.parentSignal !== undefined
           ? { parentSignal: options.parentSignal }
+          : {}),
+        ...(options.owner !== undefined
+          ? { ownerSessionId: options.owner }
           : {}),
       });
       const child = handle;
@@ -160,7 +173,7 @@ export function spawnBackgroundSubagent(
           return {
             status: cancelRequested
               ? "killed"
-              : result.status === "failed"
+              : result.status === "failed" || result.status === "partial"
                 ? "failed"
                 : "completed",
             detail: `subagent ${child.id} settled ${result.status}`,
@@ -192,10 +205,23 @@ export function spawnBackgroundSubagent(
 /** A submitter that can also be listed and steered. */
 export type SteerableSubmitter = MeshSubmitter & Partial<ContinuableSubmitter>;
 
+/**
+ * Optional probe for composite submitters (e.g. {@link SubagentProviderRegistry})
+ * that always expose `submitContinuable` / `getHandle` but may have no
+ * continuable provider underneath.
+ */
+export type ContinuableCapabilityProbe = {
+  hasContinuableProvider(): boolean;
+};
+
 /** True when the submitter can serve background/steerable children. */
 export function supportsContinuable(
   submitter: MeshSubmitter,
 ): submitter is SteerableSubmitter & ContinuableSubmitter {
+  const probe = submitter as MeshSubmitter & Partial<ContinuableCapabilityProbe>;
+  if (typeof probe.hasContinuableProvider === "function") {
+    return probe.hasContinuableProvider();
+  }
   return (
     typeof (submitter as Partial<ContinuableSubmitter>).submitContinuable ===
       "function" &&
@@ -262,6 +288,8 @@ const WaitAgentsParams = z.object({
 export function makeWaitAgentsTool(options: {
   submitter: SteerableSubmitter;
   jobs: JobRegistry;
+  /** Caller session id for FOREIGN_OWNER checks on shared submitters. */
+  callerSessionId?: string;
 }): Tool<typeof WaitAgentsParams> {
   const { submitter, jobs } = options;
   return {
@@ -279,7 +307,7 @@ export function makeWaitAgentsTool(options: {
         return errResult("wait_agents requires job_ids and/or agent_ids");
       }
       const timeoutMs = args.timeout_ms ?? 120_000;
-      const owner = ctx.session.id;
+      const owner = options.callerSessionId ?? ctx.session.id;
 
       const waitOneJob = async (
         id: string,
@@ -344,6 +372,18 @@ export function makeWaitAgentsTool(options: {
               "no continuable child with that id (it may have settled — use job_ids)",
           };
         }
+        const childOwner = handle.status().ownerSessionId;
+        if (
+          childOwner !== undefined &&
+          childOwner !== owner
+        ) {
+          return {
+            kind: "agent",
+            id,
+            status: "error",
+            error: `child '${id}' is owned by another session`,
+          };
+        }
         try {
           const result = await handle.waitSettle({
             timeoutMs,
@@ -406,8 +446,33 @@ export function makeSubagentControlTools(
       status: string;
       generation?: number;
     }>;
+    /** Caller session id for FOREIGN_OWNER checks on shared submitters. */
+    callerSessionId?: string;
   },
 ): Tool[] {
+  const resolveOwnedHandle = (
+    agentId: string,
+  ): ContinuableSubagentHandle | { error: string } => {
+    const handle = submitter.getHandle?.(agentId);
+    if (handle === undefined) {
+      return {
+        error: `no continuable child '${agentId}' in this session (it may have settled, or been started without run_in_background)`,
+      };
+    }
+    const owner = handle.status().ownerSessionId;
+    const caller = options?.callerSessionId;
+    if (
+      caller !== undefined &&
+      owner !== undefined &&
+      owner !== caller
+    ) {
+      return {
+        error: `child '${agentId}' is owned by another session`,
+      };
+    }
+    return handle;
+  };
+
   const listAgents: Tool<typeof ListAgentsParams> = {
     name: "list_agents",
     description:
@@ -418,10 +483,17 @@ export function makeSubagentControlTools(
     parameters: ListAgentsParams,
     isConcurrencySafe: () => true,
     async execute(): Promise<ToolResult> {
-      const records =
+      let records =
         typeof submitter.listSubagents === "function"
-          ? submitter.listSubagents()
+          ? [...submitter.listSubagents()]
           : [];
+      const caller = options?.callerSessionId;
+      if (caller !== undefined) {
+        records = records.filter(
+          (r) =>
+            r.ownerSessionId === undefined || r.ownerSessionId === caller,
+        );
+      }
       return {
         content: JSON.stringify({
           agents: records.map((r) => ({
@@ -452,12 +524,9 @@ export function makeSubagentControlTools(
       "already settled).",
     parameters: SendMessageParams,
     async execute(args): Promise<ToolResult> {
-      const handle = submitter.getHandle?.(args.agent_id);
-      if (handle === undefined) {
-        return errResult(
-          `no continuable child '${args.agent_id}' in this session (it may have settled, or been started without run_in_background)`,
-        );
-      }
+      const resolved = resolveOwnedHandle(args.agent_id);
+      if ("error" in resolved) return errResult(resolved.error);
+      const handle = resolved;
       // Wave 4 — generation fence.
       const pending = options?.getPendingChildren?.() ?? [];
       const snapChild = pending.find((c) => c.sessionId === args.agent_id);
@@ -503,12 +572,15 @@ export function makeSubagentControlTools(
       "job id instead.",
     parameters: InterruptAgentParams,
     async execute(args): Promise<ToolResult> {
-      const handle = submitter.getHandle?.(args.agent_id);
-      if (handle === undefined) {
+      const resolved = resolveOwnedHandle(args.agent_id);
+      if ("error" in resolved) {
         return errResult(
-          `no continuable child '${args.agent_id}' in this session (it may have settled)`,
+          resolved.error.includes("owned by another")
+            ? resolved.error
+            : `no continuable child '${args.agent_id}' in this session (it may have settled)`,
         );
       }
+      const handle = resolved;
       handle.interrupt(args.reason);
       return {
         content: JSON.stringify({
@@ -523,7 +595,13 @@ export function makeSubagentControlTools(
   const tools: Tool[] = [listAgents, sendMessage, interruptAgent];
   if (options?.jobs !== undefined) {
     tools.push(
-      makeWaitAgentsTool({ submitter, jobs: options.jobs }),
+      makeWaitAgentsTool({
+        submitter,
+        jobs: options.jobs,
+        ...(options.callerSessionId !== undefined
+          ? { callerSessionId: options.callerSessionId }
+          : {}),
+      }),
     );
   }
   return tools;

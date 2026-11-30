@@ -28,6 +28,8 @@ export type {
   ToolResultEvent,
   AgentEndEvent,
   ErrorEvent,
+  CostSnapshotEvent,
+  ContextCompactEvent,
 } from "./types.js";
 
 export { NullTracer } from "./null-tracer.js";

@@ -261,7 +261,12 @@ describe("e2e: /sandbox affects tool enforcement", () => {
       stderr: err,
       historyPath: "",
     });
-    expect(out.data).toContain("bash blocked");
+    // Headless REPL hard-denies risky tools at PreToolUse (decision gate)
+    // before sandbox messaging; either form means the write did not run.
+    expect(
+      out.data.includes("bash blocked") ||
+        out.data.includes("denied by decision gate for tool `bash`"),
+    ).toBe(true);
   });
 
   it("/sandbox workspace-write allows writes inside the workspace", async () => {

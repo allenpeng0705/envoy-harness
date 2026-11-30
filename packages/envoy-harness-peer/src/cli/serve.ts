@@ -22,7 +22,11 @@ import { createServer, type Server, type Socket } from "node:net";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
-import { JsonRpcConnection } from "@envoymesh/envoy-harness";
+import {
+  JsonRpcConnection,
+  resolveVerdictHonestyPreset,
+  VERSION,
+} from "@envoymesh/envoy-harness";
 import type {
   AgentAdapter,
   BuildManifestInput,
@@ -202,7 +206,7 @@ export function createDemoAdapter(identity: { peerId: string; model?: string }):
     ],
     buildManifest: async (input: BuildManifestInput): Promise<CapabilityManifest> => ({
       runtime: "envoy-harness",
-      runtimeVersion: "0.1.0",
+      runtimeVersion: VERSION,
       peerId: input.peerId,
       ownerId: input.ownerId,
       issuedAt: new Date().toISOString(),
@@ -363,9 +367,17 @@ export async function runPeerServeCli(
       },
       host: args.host,
       port: args.port,
-      ...(args.verifyAfterExecute !== undefined
-        ? { verifyAfterExecute: args.verifyAfterExecute }
-        : {}),
+      ...(() => {
+        // Explicit --verify-after-execute wins; else ENVOY_PEER_VERDICT_HONESTY.
+        if (args.verifyAfterExecute === true) {
+          return { verifyAfterExecute: true as const };
+        }
+        const honesty = resolveVerdictHonestyPreset();
+        io.stdout.write(`envoy-peer serve: ${honesty.summary}\n`);
+        return honesty.verifyAfterExecute
+          ? { verifyAfterExecute: true as const }
+          : {};
+      })(),
       ...(args.maxVerifyAfterExecute !== undefined
         ? { maxVerifyAfterExecute: args.maxVerifyAfterExecute }
         : {}),

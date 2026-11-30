@@ -414,14 +414,17 @@ describe("/compact flags (Phase A item 1)", () => {
     await runReplWithSkills({
       model,
       args: makeArgs(),
-      lineReader: multiTurnLineReader("/compact --budget 100", 6),
+      // --drop-only: avoid a follow-up summarize model call that would
+      // exhaust the scripted responses. Budget is high enough that the
+      // assembled system prompt still fits (budget 100 always over-shoots).
+      lineReader: multiTurnLineReader("/compact --budget 8000 --drop-only", 6),
       stdout: out,
       stderr: new StringWritable(),
       historyPath: "",
     });
     // The budget strategy adds a strategy label.
     expect(out.data).toMatch(
-      /^compacted \(budget\): 13 → \d+ messages \(\d+ tokens, dropped \d+\)( \(over budget — consider --summarize\))?$/m,
+      /^compacted \(budget\): 13 → \d+ messages \(\d+ tokens, dropped \d+\) \(drop-only\)$/m,
     );
   });
 
@@ -436,7 +439,7 @@ describe("/compact flags (Phase A item 1)", () => {
     await runReplWithSkills({
       model,
       args: makeArgs(),
-      lineReader: multiTurnLineReader("/compact --budget 0", 6),
+      lineReader: multiTurnLineReader("/compact --budget 0 --drop-only", 6),
       stdout: out,
       stderr: err,
       historyPath: "",

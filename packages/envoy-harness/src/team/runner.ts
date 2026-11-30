@@ -85,7 +85,11 @@ export interface TeamOptions {
    * implementation (`createPeerTeamExecutor`); Package 1 only declares
    * the seam. Absent → a peer-hosted agent fails with a clear error.
    */
-  peerExecutor?: (spec: AgentSpec, prompt: string) => Promise<string>;
+  peerExecutor?: (
+    spec: AgentSpec,
+    prompt: string,
+    signal?: AbortSignal,
+  ) => Promise<string>;
   /**
    * R4.7 — optional lifecycle callbacks for live `team/jobs` boards
    * (standalone peer path / hosts). Fired around `runOnce()`.
@@ -112,6 +116,14 @@ export interface TeamOptions {
    * failing the team. Default 0 (no retries).
    */
   maxRetries?: number;
+  /**
+   * When aborted, stop admitting new agents and abort in-flight
+   * local Agent runs. Peer-hosted agents rely on their own signal
+   * plumbing via `peerExecutor`.
+   */
+  signal?: AbortSignal;
+  /** Optional tracer for orchestration stage events. */
+  tracer?: import("../trace/types.js").Tracer;
 }
 
 /** The runner. */
@@ -122,7 +134,11 @@ export class Team {
   private readonly optionsFor: ((spec: AgentSpec) => Partial<ConstructorParameters<typeof Agent>[0]>) | undefined;
   private readonly input: string;
   private readonly peerExecutor:
-    | ((spec: AgentSpec, prompt: string) => Promise<string>)
+    | ((
+        spec: AgentSpec,
+        prompt: string,
+        signal?: AbortSignal,
+      ) => Promise<string>)
     | undefined;
   private readonly onTeamStart: TeamOptions["onTeamStart"];
   private readonly onAgentStart: TeamOptions["onAgentStart"];
@@ -130,6 +146,8 @@ export class Team {
   private readonly onTeamFinish: TeamOptions["onTeamFinish"];
   private readonly parallel: boolean;
   private readonly maxRetries: number;
+  private readonly signal: AbortSignal | undefined;
+  private readonly tracer: import("../trace/types.js").Tracer | undefined;
 
   constructor(options: TeamOptions) {
     this.config = options.config;
@@ -144,6 +162,36 @@ export class Team {
     this.onTeamFinish = options.onTeamFinish;
     this.parallel = options.parallel !== false;
     this.maxRetries = Math.max(0, options.maxRetries ?? 0);
+    this.signal = options.signal;
+    this.tracer = options.tracer;
+  }
+
+  private emitOrchestration(
+    phase:
+      | "team_start"
+      | "team_agent_start"
+      | "team_agent_finish"
+      | "team_finish",
+    extra?: { agentId?: string; status?: string; detail?: string },
+  ): void {
+    this.tracer?.emit({
+      kind: "orchestration",
+      ts: new Date().toISOString(),
+      phase,
+      teamName: this.config.name,
+      ...(extra?.agentId !== undefined ? { agentId: extra.agentId } : {}),
+      ...(extra?.status !== undefined ? { status: extra.status } : {}),
+      ...(extra?.detail !== undefined ? { detail: extra.detail } : {}),
+    });
+  }
+
+  private finishTeam(result: TeamResult): TeamResult {
+    this.onTeamFinish?.({ result });
+    this.emitOrchestration("team_finish", {
+      status: result.status,
+      ...(result.error !== undefined ? { detail: result.error } : {}),
+    });
+    return result;
   }
 
   /**
@@ -171,6 +219,9 @@ export class Team {
       teamName: this.config.name,
       agents: order,
     });
+    this.emitOrchestration("team_start", {
+      detail: `${order.length} agents`,
+    });
 
     if (!this.parallel) {
       return this.runSequential(order, results);
@@ -182,20 +233,34 @@ export class Team {
     order: ReadonlyArray<AgentSpec>,
     results: Map<string, AgentRunResult>,
   ): Promise<TeamResult> {
+    let firstError: string | undefined;
     for (const spec of order) {
+      if (this.signal?.aborted) {
+        return this.finishTeam(this.abortedTeamResult(results, spec.id));
+      }
       const outcome = await this.runOneAgent(spec, results);
       if (outcome.kind === "failed") {
-        this.onTeamFinish?.({ result: outcome.result });
-        return outcome.result;
+        // Team-level abort — stop admitting further agents.
+        return this.finishTeam(outcome.result);
+      }
+      if (outcome.kind === "agent_failed") {
+        // Keep going so runWhen branches (deps_succeeded / deps_failed) can fire.
+        firstError ??= outcome.error;
       }
     }
-    const completed: TeamResult = {
+    if (firstError !== undefined) {
+      return this.finishTeam({
+        teamName: this.config.name,
+        agents: Array.from(results.values()),
+        status: "failed",
+        error: firstError,
+      });
+    }
+    return this.finishTeam({
       teamName: this.config.name,
       agents: Array.from(results.values()),
       status: "completed",
-    };
-    this.onTeamFinish?.({ result: completed });
-    return completed;
+    });
   }
 
   private async runParallelWaves(
@@ -203,7 +268,11 @@ export class Team {
     results: Map<string, AgentRunResult>,
   ): Promise<TeamResult> {
     const remaining = new Set(byId.keys());
+    let firstError: string | undefined;
     while (remaining.size > 0) {
+      if (this.signal?.aborted) {
+        return this.finishTeam(this.abortedTeamResult(results));
+      }
       const ready = [...remaining]
         .map((id) => byId.get(id)!)
         .filter((spec) =>
@@ -219,19 +288,58 @@ export class Team {
       );
       for (const outcome of wave) {
         if (outcome.kind === "failed") {
-          this.onTeamFinish?.({ result: outcome.result });
-          return outcome.result;
+          return this.finishTeam(outcome.result);
+        }
+        if (outcome.kind === "agent_failed") {
+          firstError ??= outcome.error;
         }
         remaining.delete(outcome.specId);
       }
     }
-    const completed: TeamResult = {
+    if (firstError !== undefined) {
+      return this.finishTeam({
+        teamName: this.config.name,
+        agents: Array.from(results.values()),
+        status: "failed",
+        error: firstError,
+      });
+    }
+    return this.finishTeam({
       teamName: this.config.name,
       agents: Array.from(results.values()),
       status: "completed",
-    };
-    this.onTeamFinish?.({ result: completed });
-    return completed;
+    });
+  }
+
+  private depsOutcome(
+    spec: AgentSpec,
+    results: Map<string, AgentRunResult>,
+  ): { anyFailed: boolean; allSucceeded: boolean } {
+    let anyFailed = false;
+    let allSucceeded = true;
+    for (const dep of spec.dependsOn) {
+      const r = results.get(dep);
+      if (r === undefined) {
+        anyFailed = true;
+        allSucceeded = false;
+        continue;
+      }
+      // Intentional runWhen skips are neither success nor failure —
+      // deps_failed must not fire on a skipped upstream.
+      if (r.stopReason === "skipped") {
+        allSucceeded = false;
+        continue;
+      }
+      if (r.stopReason !== "end_turn") {
+        anyFailed = true;
+        allSucceeded = false;
+      }
+    }
+    if (spec.dependsOn.length === 0) {
+      anyFailed = false;
+      allSucceeded = true;
+    }
+    return { anyFailed, allSucceeded };
   }
 
   private async runOneAgent(
@@ -239,10 +347,42 @@ export class Team {
     results: Map<string, AgentRunResult>,
   ): Promise<
     | { kind: "ok"; specId: string }
+    | { kind: "agent_failed"; specId: string; error: string }
     | { kind: "failed"; result: TeamResult }
   > {
     const startedAt = Date.now();
+    const runWhen = spec.runWhen ?? "always";
+    if (runWhen !== "always") {
+      const { anyFailed, allSucceeded } = this.depsOutcome(spec, results);
+      const shouldRun =
+        runWhen === "deps_succeeded" ? allSucceeded : anyFailed;
+      if (!shouldRun) {
+        const skipped: AgentRunResult = {
+          id: spec.id,
+          finalText: "",
+          stopReason: "skipped",
+          durationMs: 0,
+        };
+        results.set(spec.id, skipped);
+        this.onAgentStart?.({ teamName: this.config.name, spec });
+        this.emitOrchestration("team_agent_start", {
+          agentId: spec.id,
+          status: "skipped",
+        });
+        this.onAgentFinish?.({
+          teamName: this.config.name,
+          spec,
+          result: skipped,
+        });
+        this.emitOrchestration("team_agent_finish", {
+          agentId: spec.id,
+          status: "skipped",
+        });
+        return { kind: "ok", specId: spec.id };
+      }
+    }
     this.onAgentStart?.({ teamName: this.config.name, spec });
+    this.emitOrchestration("team_agent_start", { agentId: spec.id });
     const upstreamContext = this.buildUpstreamContext(spec, results);
     const objective = substituteInput(spec.objective, this.input);
     const prompt = upstreamContext
@@ -261,7 +401,9 @@ export class Team {
           durationMs: Date.now() - startedAt,
         };
         if (stopReason === "aborted") {
-          if (attempt + 1 < attempts) {
+          // External team abort must not retry; only retry transient
+          // model/agent aborts when the team signal is still live.
+          if (!this.signal?.aborted && attempt + 1 < attempts) {
             continue;
           }
           results.set(spec.id, agentResult);
@@ -270,21 +412,35 @@ export class Team {
             spec,
             result: agentResult,
           });
-          return {
-            kind: "failed",
-            result: {
-              teamName: this.config.name,
-              agents: Array.from(results.values()),
-              status: "failed",
-              error: `agent ${spec.id} aborted (see transcript for details)`,
-            },
-          };
+          this.emitOrchestration("team_agent_finish", {
+            agentId: spec.id,
+            status: stopReason,
+          });
+          const error = this.signal?.aborted
+            ? `team aborted (agent ${spec.id})`
+            : `agent ${spec.id} aborted (see transcript for details)`;
+          if (this.signal?.aborted) {
+            return {
+              kind: "failed",
+              result: {
+                teamName: this.config.name,
+                agents: Array.from(results.values()),
+                status: "failed",
+                error,
+              },
+            };
+          }
+          return { kind: "agent_failed", specId: spec.id, error };
         }
         results.set(spec.id, agentResult);
         this.onAgentFinish?.({
           teamName: this.config.name,
           spec,
           result: agentResult,
+        });
+        this.emitOrchestration("team_agent_finish", {
+          agentId: spec.id,
+          status: stopReason,
         });
         return { kind: "ok", specId: spec.id };
       } catch (err) {
@@ -304,18 +460,33 @@ export class Team {
       spec,
       result: failedResult,
     });
+    this.emitOrchestration("team_agent_finish", {
+      agentId: spec.id,
+      status: "aborted",
+    });
     return {
-      kind: "failed",
-      result: {
-        teamName: this.config.name,
-        agents: Array.from(results.values()),
-        status: "failed",
-        error: `agent ${spec.id} failed: ${lastError?.message ?? "unknown"}`,
-      },
+      kind: "agent_failed",
+      specId: spec.id,
+      error: `agent ${spec.id} failed: ${lastError?.message ?? "unknown"}`,
     };
   }
 
   // --- helpers ---
+
+  private abortedTeamResult(
+    results: Map<string, AgentRunResult>,
+    pendingId?: string,
+  ): TeamResult {
+    return {
+      teamName: this.config.name,
+      agents: Array.from(results.values()),
+      status: "failed",
+      error:
+        pendingId !== undefined
+          ? `team aborted before agent ${pendingId}`
+          : "team aborted",
+    };
+  }
 
   private async runAgent(
     spec: AgentSpec,
@@ -330,7 +501,14 @@ export class Team {
             "(provided by @envoymesh/envoy-harness-peer's createPeerTeamExecutor)",
         );
       }
-      const text = await this.peerExecutor(spec, prompt);
+      if (this.signal?.aborted) {
+        return { text: "team aborted", stopReason: "aborted" };
+      }
+      const text = await this.peerExecutor(
+        spec,
+        prompt,
+        this.signal,
+      );
       return { text, stopReason: "end_turn" };
     }
     const session = new InMemorySession(newSessionId(), {
@@ -353,13 +531,31 @@ export class Team {
         spec.systemPrompt ??
         (await buildAgentSystemPrompt({ cwd: this.cwd })),
       ...partial,
+      ...(this.signal !== undefined ? { abortSignal: this.signal } : {}),
     });
-    const result = await agent.run(prompt);
-    const text = result.content
-      .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
-      .map((b) => b.text)
-      .join("\n");
-    return { text, stopReason: result.stopReason };
+    const onAbort = (): void => {
+      agent.abort(
+        typeof this.signal?.reason === "string"
+          ? this.signal.reason
+          : "team aborted",
+      );
+    };
+    if (this.signal !== undefined) {
+      if (this.signal.aborted) onAbort();
+      else this.signal.addEventListener("abort", onAbort, { once: true });
+    }
+    try {
+      const result = await agent.run(prompt);
+      const text = result.content
+        .filter(
+          (b): b is Extract<typeof b, { type: "text" }> => b.type === "text",
+        )
+        .map((b) => b.text)
+        .join("\n");
+      return { text, stopReason: result.stopReason };
+    } finally {
+      this.signal?.removeEventListener("abort", onAbort);
+    }
   }
 
   private buildUpstreamContext(

@@ -8,7 +8,7 @@
  * - `readScoreboard`, `writeScoreboard`, `appendEntry` — file I/O.
  * - `readBenchmark`, `writeBenchmark` — benchmark file I/O.
  * - `hashRuleset` — SHA-256 over rule names + summaries.
- * - `signEntry` — SHA-256 over the canonical payload (v0; Ed25519 in Phase 2+).
+ * - `signEntry` — Ed25519 when owner key present; else SHA-256 legacy.
  * - All schemas and types.
  *
  * **The 5-step protocol** itself lives in
@@ -43,7 +43,9 @@ export {
 export {
   appendAdoption,
   appendEntry,
+  canonicalEntryPayload,
   hashRuleset,
+  parseScoreboardYaml,
   readAdoptions,
   readBenchmark,
   readScoreboard,
@@ -51,7 +53,19 @@ export {
   verifyEntrySignature,
   writeBenchmark,
   writeScoreboard,
+  type ScoreboardSignOptions,
 } from "./storage.js";
+
+export {
+  ED25519_SIG_PREFIX,
+  generateOwnerKeyPair,
+  publicKeyFromPrivate,
+  resolveOwnerPrivateKeyPem,
+  resolveOwnerPublicKeyPem,
+  signEd25519,
+  verifyEd25519,
+  type OwnerKeyPair,
+} from "./owner-key.js";
 
 export {
   DefaultBenchmarkRunner,
@@ -68,17 +82,35 @@ export {
   type RunOneCycleResult,
   type SelfEvolveOptions,
   type SelfEvolvePaths,
+  type SelfEvolveTaskFailure,
+  type TaskFailureProvider,
 } from "./self-evolve.js";
 
 export {
+  defaultSelfEvolvePaths,
+  runSelfEvolveCycle,
+  type RunSelfEvolveCycleInput,
+  type RunSelfEvolveCycleResult,
+} from "./run-cycle.js";
+
+export {
+  CompositePeerSource,
   FederatedScoreboard,
+  FileSystemPeerSource,
+  HttpPeerSource,
   LocalPeerSource,
+  createDefaultFederatedPeerSource,
+  loadFederatedHttpPeerConfigs,
+  resolveRuleNames,
   type AdoptedCandidate,
   type AdoptResult,
+  type FederatedHttpPeerConfig,
   type PeerScoreboard,
   type PeerSource,
   type PullOptions,
   type PullResult,
+  type ResolveRuleNamesResult,
+  type ValidatedCandidate,
 } from "./federated.js";
 
 export {

@@ -24,5 +24,12 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     environment: "node",
+    // Hermetic suite: session-end memory consolidation reuses the
+    // agent's model and would otherwise steal scripted responses /
+    // inflate call counts in CLI + REPL tests.
+    env: {
+      ENVOY_MEMORY_CONSOLIDATE: "0",
+    },
   },
 });
+

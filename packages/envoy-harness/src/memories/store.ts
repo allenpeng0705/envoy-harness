@@ -43,6 +43,8 @@
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 
+import { withMemoryWriteLease } from "./write-lease.js";
+
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
@@ -149,60 +151,79 @@ export class LocalMemoryStore implements MemoryStore {
     this.memoryRoot = options.memoryRoot;
   }
 
-  /** List all memories (excluding reserved filenames). */
+  /** List all memories (excluding reserved filenames).
+   *  Includes `extensions/*.md` (codex C3) with an `extension` tag. */
   async list(): Promise<MemoryMeta[]> {
-    let entries: string[];
-    try {
-      entries = await fs.readdir(this.memoryRoot);
-    } catch (err) {
-      // ENOENT → empty store. Other errors propagate.
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        return [];
-      }
-      throw err;
-    }
     const out: MemoryMeta[] = [];
-    for (const entry of entries) {
-      if (!entry.endsWith(".md")) continue;
-      const name = entry.slice(0, -3); // strip .md
-      if (!isValidName(name)) continue;
-      if (RESERVED_NAMES.has(name)) continue;
-      // Read the file lazily to compute title + tokens.
-      // We use `read` (no throw) so a corrupt memory
-      // doesn't break the list.
-      const filePath = path.join(this.memoryRoot, entry);
-      try {
-        const mem = await this.read(name);
-        if (mem === undefined) continue;
-        out.push({
-          name: mem.name,
-          path: filePath,
-          title: mem.title,
-          tags: mem.tags,
-          created: mem.created,
-          estimatedTokens: estimateMemoryTokens(mem),
-        });
-      } catch {
-        // Corrupt file — skip. (The host can read it
-        // directly via `read_file` if they want to
-        // inspect.)
-      }
-    }
-    // Stable sort by name (predictable order for the
-    // memory index).
+    const seen = new Set<string>();
+    await this.#collectFromDir(this.memoryRoot, out, seen, false);
+    await this.#collectFromDir(
+      path.join(this.memoryRoot, "extensions"),
+      out,
+      seen,
+      true,
+    );
     out.sort((a, b) => a.name.localeCompare(b.name));
     return out;
   }
 
+  async #collectFromDir(
+    dir: string,
+    out: MemoryMeta[],
+    seen: Set<string>,
+    isExtension: boolean,
+  ): Promise<void> {
+    let entries: string[];
+    try {
+      entries = await fs.readdir(dir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw err;
+    }
+    for (const entry of entries) {
+      if (!entry.endsWith(".md")) continue;
+      const name = entry.slice(0, -3);
+      if (!isValidName(name)) continue;
+      if (RESERVED_NAMES.has(name)) continue;
+      if (seen.has(name)) continue;
+      const filePath = path.join(dir, entry);
+      try {
+        const mem = await this.#readPath(name, filePath);
+        if (mem === undefined) continue;
+        seen.add(name);
+        const tags = isExtension
+          ? Array.from(new Set([...mem.tags, "extension"]))
+          : mem.tags;
+        out.push({
+          name: mem.name,
+          path: filePath,
+          title: mem.title,
+          tags,
+          created: mem.created,
+          estimatedTokens: estimateMemoryTokens({ ...mem, tags }),
+        });
+      } catch {
+        // Corrupt file — skip.
+      }
+    }
+  }
+
   /**
    * Read a single memory by name (without the `.md`
-   * extension). Returns `undefined` when the file
-   * doesn't exist or the name is reserved.
+   * extension). Checks root then `extensions/`.
+   * Returns `undefined` when missing or reserved.
    */
   async read(name: string): Promise<Memory | undefined> {
     if (!isValidName(name)) return undefined;
     if (RESERVED_NAMES.has(name)) return undefined;
-    const filePath = path.join(this.memoryRoot, `${name}.md`);
+    const rootPath = path.join(this.memoryRoot, `${name}.md`);
+    const root = await this.#readPath(name, rootPath);
+    if (root !== undefined) return root;
+    const extPath = path.join(this.memoryRoot, "extensions", `${name}.md`);
+    return this.#readPath(name, extPath);
+  }
+
+  async #readPath(name: string, filePath: string): Promise<Memory | undefined> {
     let raw: string;
     try {
       raw = await fs.readFile(filePath, "utf8");
@@ -233,20 +254,22 @@ export class LocalMemoryStore implements MemoryStore {
         `invalid memory name: "${mem.name}" (must match [a-z0-9_-]+)`,
       );
     }
-    await fs.mkdir(this.memoryRoot, { recursive: true });
-    const filePath = path.join(this.memoryRoot, `${mem.name}.md`);
-    const body = serializeMemoryFile(mem);
-    await fs.writeFile(filePath, body, "utf8");
-    return {
-      name: mem.name,
-      path: filePath,
-      title: mem.title,
-      tags: mem.tags,
-      created: mem.created,
-      estimatedTokens: estimateMemoryTokens({
-        ...mem,
-      }),
-    };
+    return withMemoryWriteLease(this.memoryRoot, async () => {
+      await fs.mkdir(this.memoryRoot, { recursive: true });
+      const filePath = path.join(this.memoryRoot, `${mem.name}.md`);
+      const body = serializeMemoryFile(mem);
+      await fs.writeFile(filePath, body, "utf8");
+      return {
+        name: mem.name,
+        path: filePath,
+        title: mem.title,
+        tags: mem.tags,
+        created: mem.created,
+        estimatedTokens: estimateMemoryTokens({
+          ...mem,
+        }),
+      };
+    });
   }
 
   /** Expose the root (for tests + the consolidation

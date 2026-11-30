@@ -39,10 +39,13 @@
 
 import {
   DEFAULT_RULES,
+  runVerifierCascade,
   runVerifierRules,
   type AgentResult as LocalAgentResult,
   type ContentBlock as LocalContentBlock,
+  type CrossVerifyFn as HarnessCrossVerifyFn,
   type Message as LocalMessage,
+  type ModelAdapter,
   type VerifierRule,
   type Verdict as LocalVerdict,
 } from "@envoymesh/envoy-harness";
@@ -185,13 +188,133 @@ function localVerdictToWire(v: LocalVerdict): WireVerdict {
  * **The objective** comes from `VerifyInput.objective`
  * (the orchestrator's mandate).
  */
+/**
+ * Prefer the lossless local `raw` AgentResult when present
+ * (adapter.execute stores it). Falls back to a wire→local
+ * synthesis that defaults sandbox to read-only. Partial raw
+ * merges sandboxPolicy + messages + content when present so
+ * `sandbox-respected` sees tool transcripts and worker policy.
+ */
+function resolveLocalAgentResult(
+  signed: SignedAgentResult,
+): LocalAgentResult {
+  const raw = (signed as { raw?: unknown }).raw;
+  if (raw !== null && typeof raw === "object") {
+    const candidate = raw as Partial<LocalAgentResult>;
+    const policy = candidate.sandboxPolicy as
+      | { mode?: unknown }
+      | undefined;
+    const metricsObj =
+      candidate.metrics !== undefined && typeof candidate.metrics === "object"
+        ? (candidate.metrics as {
+            inputTokens?: unknown;
+            outputTokens?: unknown;
+            costUsd?: unknown;
+          })
+        : undefined;
+    const fullShape =
+      Array.isArray(candidate.content) &&
+      Array.isArray(candidate.messages) &&
+      policy !== undefined &&
+      typeof policy === "object" &&
+      typeof policy.mode === "string" &&
+      typeof candidate.stopReason === "string" &&
+      metricsObj !== undefined;
+    if (fullShape) {
+      const costUsd =
+        typeof metricsObj.costUsd === "number" && Number.isFinite(metricsObj.costUsd)
+          ? metricsObj.costUsd
+          : 0;
+      const inputTokens =
+        typeof metricsObj.inputTokens === "number" ? metricsObj.inputTokens : 0;
+      const outputTokens =
+        typeof metricsObj.outputTokens === "number" ? metricsObj.outputTokens : 0;
+      return {
+        ...(candidate as LocalAgentResult),
+        metrics: { inputTokens, outputTokens, costUsd },
+      };
+    }
+    // Partial raw: merge only when sandbox or messages are present
+    // (content-alone is forgeable and must not override wire).
+    const hasPolicy =
+      policy !== undefined &&
+      typeof policy === "object" &&
+      typeof policy.mode === "string";
+    const hasMessages = Array.isArray(candidate.messages);
+    const hasContent = Array.isArray(candidate.content);
+    if (hasPolicy || hasMessages) {
+      const base = wireToLocalAgentResult(signed);
+      return {
+        ...base,
+        ...(hasContent
+          ? { content: candidate.content as LocalAgentResult["content"] }
+          : {}),
+        ...(hasMessages
+          ? { messages: candidate.messages as LocalAgentResult["messages"] }
+          : {}),
+        ...(hasPolicy
+          ? {
+              sandboxPolicy:
+                candidate.sandboxPolicy as LocalAgentResult["sandboxPolicy"],
+            }
+          : {}),
+        ...(typeof candidate.stopReason === "string"
+          ? {
+              stopReason:
+                candidate.stopReason as LocalAgentResult["stopReason"],
+            }
+          : {}),
+      };
+    }
+  }
+  return wireToLocalAgentResult(signed);
+}
+
+/** Options for §12.3–12.4 cascade on the mesh verify path. */
+export interface RunLocalVerifierCascadeOptions {
+  rules?: ReadonlyArray<VerifierRule>;
+  /** Cheaper verifier model for LLM escalation. */
+  llmModel?: ModelAdapter;
+  /** Cross-verify when criticality is high. */
+  cross?: HarnessCrossVerifyFn;
+  criticality?: "low" | "medium" | "high";
+  onEscalate?: (combined: LocalVerdict) => void;
+}
+
+/**
+ * Run the full §12.4 cascade against a wire result and
+ * return wire verdicts (all sources used).
+ */
+export async function runLocalVerifierCascade(
+  input: VerifyInput,
+  options: RunLocalVerifierCascadeOptions = {},
+): Promise<WireVerdict[]> {
+  const local = resolveLocalAgentResult(input.result as SignedAgentResult);
+  const cascade = await runVerifierCascade({
+    result: local,
+    objective: input.objective,
+    ...(options.rules !== undefined ? { rules: options.rules } : {}),
+    ...(options.llmModel !== undefined
+      ? { llm: { model: options.llmModel } }
+      : {}),
+    ...(options.cross !== undefined ? { cross: options.cross } : {}),
+    ...(options.criticality !== undefined
+      ? { criticality: options.criticality }
+      : {}),
+    ...(options.onEscalate !== undefined
+      ? { onEscalate: options.onEscalate }
+      : {}),
+  });
+  return cascade.verdicts.map(localVerdictToWire);
+}
+
 export async function runLocalVerifier(
   input: VerifyInput,
   options: {
     rules?: ReadonlyArray<VerifierRule>;
   } = {},
 ): Promise<WireVerdict[]> {
-  const local = wireToLocalAgentResult(input.result as SignedAgentResult);
+  const local = resolveLocalAgentResult(input.result as SignedAgentResult);
   const localVerdicts = await runVerifierRules(
     local,
     input.objective,

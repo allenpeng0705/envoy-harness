@@ -48,5 +48,19 @@ export function formatVerbose(event: TraceEvent): string {
       return `[verbose] run ended (${event.stopReason}, ${event.iterations} iterations, ${event.toolCalls} tool calls, $${event.metrics.costUsd.toFixed(4)})`;
     case "error":
       return `[verbose] error: ${event.message}`;
+    case "cost_snapshot":
+      return `[verbose] cost_snapshot $${event.spentUsd.toFixed(4)} (${event.level})`;
+    case "context_compact":
+      return `[verbose] context_compact ${event.strategy} dropped=${event.droppedCount} tokens ${event.beforeTokens}→${event.afterTokens}`;
+    case "verifier_fired":
+      return `[verbose] verifier_fired ${event.combinedKind} [${event.sources.join(",")}]${event.escalated ? " escalated" : ""}`;
+    case "orchestration": {
+      const bits: string[] = [event.phase];
+      if (event.teamName !== undefined) bits.push(event.teamName);
+      if (event.agentId !== undefined) bits.push(event.agentId);
+      if (event.status !== undefined) bits.push(event.status);
+      if (event.detail !== undefined) bits.push(event.detail);
+      return `[verbose] orchestration ${bits.join(" ")}`;
+    }
   }
 }

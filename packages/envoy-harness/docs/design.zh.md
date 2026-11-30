@@ -35,12 +35,13 @@
 
 | 如果你是... | 读 | 然后回来读 |
 |---|---|---|
-| **新贡献者** 加 tool 或 permission mode | §1、§2、§5、§6、§17(file layout)、§20(config)| §11(adapter)当你要碰 MAP 时 |
-| **评审者** 评估这个设计 | §1、§2、§3、§23(decisions)| §22(open questions)|
-| **用户** 想理解 envoy-harness 是什么 | §1、§2(end-to-end)、§18(CLI)、§19(config)| §13(自进化)高级用法 |
+| **在学「harness 是什么」**(原则 + 分层) | **§1.5**,再读 §1.4,再读 §2 | 深入某一层时看 §6 / §10 / §12 |
+| **新贡献者** 加 tool 或 permission mode | §1、§1.5、§2、§5、§6、§18(file layout)、§20(config)| §11(adapter)当你要碰 MAP 时 |
+| **评审者** 评估这个设计 | §1、§1.5、§2、§3、§23(decisions)| §22(open questions)|
+| **用户** 想理解 envoy-harness 是什么 | §1、§1.5、§2(end-to-end)、§19(CLI)、§20(config)| §13(自进化)高级用法 |
 | **实现者** 造 v0 | 全部,按顺序 | — |
 
-**如果你什么都不读,就读 §1(战略定位)和 §2(端到端例子)。** 这是仅有的两节,少读会有害。
+**如果你什么都不读,就读 §1(战略定位)、§1.5(harness 地图)和 §2(端到端例子)。** 这三节少读会有害。
 
 ---
 
@@ -239,6 +240,103 @@ Cₜ → I → oₜ → Cₜ₊₁        oₜ 参与构成 Cₜ₊₁ 的成因
 
 > **出处与校准。** 以上框架来自 *Autonomy Is Causality: Toward a Minimal Ontology of Autonomous Intelligence*(Working Paper Draft 0.3,2026 年 9 月)§2.2(一个产品、若干不同问题)、§5(五个暂定投影)、§9.7(目标敏感优于过程敏感)、§11(什么不是原语)与 §15(推论)。该论文刻意保持探索性——其证据是一次人工的六会话模拟、由人搬运消息、单一场景、单一模型家族——并未给出任何性能结论。此处仅把它当作**词汇与纪律**,而不是任何特定架构的证据;本文档的设计中没有任何部分仅由它推出而未获独立论证。
 
+### 1.5 Harness 地图:五条原则、七层架构、代码对应
+
+现代 agent harness(编程助手、研究 agent、产品侧「agent runtime」)大体做同一件事:**把模型包进一个能安全行动的回路**,配上足够的上下文、检查与恢复,让长任务不会静默跑偏。
+
+§1.4 回答*什么承重*(因果回路 vs 脚手架)。本节回答*每个 harness 必须做什么*以及*在 envoy 里去哪找*。把它当入门地图;后面章节才是纵深。
+
+```
+                 ┌─────────────────────────────────────────┐
+                 │  7. 可观测性  (trace、cost、UI)            │
+                 ├─────────────────────────────────────────┤
+                 │  6. 编排层    (多 agent / mesh)           │
+                 ├─────────────────────────────────────────┤
+                 │  5. 验证层    (计算性验证 + LLM 评判)      │
+                 ├─────────────────────────────────────────┤
+                 │  4. 记忆层    (session、压缩)              │
+                 ├─────────────────────────────────────────┤
+                 │  3. 上下文层  (prompt、AGENTS.md)         │
+                 ├─────────────────────────────────────────┤
+                 │  2. 工具层    (行动接口)                   │
+                 ├─────────────────────────────────────────┤
+                 │  1. 约束层    (策略、sandbox)              │
+                 └─────────────────────────────────────────┘
+                              ▲
+                              │ 包裹
+                    Cₜ → 模型 → 工具 → Cₜ₊₁
+                         (因果回路,见 §1.4)
+```
+
+#### 五条设计原则
+
+| # | 原则 | 一句话 | 在 envoy-harness 中 |
+|---|------|--------|---------------------|
+| **1** | **约束 (Constrain)** | 限制 agent 能做什么——工具面、每次调用、以及能烧掉多少上下文/预算。 | 工具 schema + registry;`permissions/`(mode、autoRun、preset);`sandbox/`;bash validators;PreToolUse ask hooks;`decision/`;cost / 迭代上限;上下文预算(`project_doc_max_bytes`、spill、compact keep)。 |
+| **2** | **告知 (Inform)** | 把项目真相交给模型,避免它凭空发明流程。 | `agents-md/`(向上发现 + concat + override);`system-prompt/`;`skills/`;plan 注入;memory index;项目 config / trust。 |
+| **3** | **验证 (Verify)** | 能用机器检查就用机器;需要时再用模型当裁判。 | **计算性:** 经 `bash` / FS 工具跑 pytest、linter、build。**推理性:** `verifier/`、`guardian/`(启发式 + 模型 reviewer)、scoreboard。Verdict 是*预测*,不能顶替工具证据(§1.4)。 |
+| **4** | **纠正 (Correct)** | 出错要能恢复,且不让坏步骤污染整段任务。 | 模型:工具被拒/失败后下一轮改道。Harness:`ActionJournal` / undo;sandbox 升级或拒绝;坏摘要则拒绝 compact;unknown-outcome 提示。人工:askHandler / ACP 权限;plan reject;abort。 |
+| **5** | **分级授权 (Authorize progressively)** | 安全动作尽量自动放行;风险升高再问人。 | permission mode × approval × autoRun;preset(`safe`、`ask-all`、`approve-all`、`webdev`、`mobile`);逐次 host ask;plan propose → approve → execute;sandbox 放宽阶梯。 |
+
+这五条是**工程契约**。§1.4 的本体论是**防过度建设的纪律**:原则可以由脚手架模块实现,但那些模块不会变成新的「自主性原语」。
+
+#### 七层架构 → `packages/envoy-harness/src`
+
+把层看成**职责目录**,而不是严格的调用栈。Agent loop 在中间,按需咨询各层。
+
+| 层 | 职责 | 常见 Python 草图 | envoy 模块(从这里开始读) | 深入章节 |
+|----|------|------------------|--------------------------|----------|
+| **1. 约束层** | 行为边界 | `config.py` | `config/`、`permissions/`、`sandbox/`、`decision/`、`hooks/` | §6、§7、§8、§20 |
+| **2. 工具层** | 行动接口 | `tool.py` | `tools/`(`builtin/`)、`mcp/`、browser / mobile workers | §10 |
+| **3. 上下文层** | 本轮模型看到什么 | `prompt.py` | `system-prompt/`、`agents-md/`、`context/`、`skills/`、`plan/` | §9 |
+| **4. 记忆层** | 持久化、压缩、再注入 | `session.py`、`memory.py`、`compressor.py` | `session/`、`memories/`、`spill/`、`Agent` 上的 compact | §3、§18 |
+| **5. 验证层** | 「真的做对了吗?」 | `loop_guard.py` | `verifier/`、`guardian/`、`scoreboard/`、`feedback/` | §12、§13 |
+| **6. 编排层** | 协调多 agent / 任务 | `agent.py`、`orchestrator.py` | `agent.ts`、`agent/run-loop.ts`、`subagent/`、`team/`、`jobs/`、protocol hosts | §3、§11、§15 |
+| **7. 可观测性** | 看见并审计发生了什么 | (草图里常缺) | `trace/`、cost、ACP activity / transcript UI、`doctor` | §14、§16 |
+
+**回路在哪。** `src/agent.ts` + `src/agent/run-loop.ts` + `src/agent/tool-executor.ts` 就是因果回路。其余要么投影*进*回路(上下文、记忆),要么包裹从回路*出去*的调用(约束、工具、验证、编排、观测)。
+
+#### 基础工具(编程 agent 的共同表面)
+
+业界草图通常从六个工具起步。envoy 名称略有不同,并多了生产向扩展:
+
+| 常见名 | envoy 工具 | 说明 |
+|--------|------------|------|
+| `read_file` | `read_file` | |
+| `write_file` | `write` | |
+| `edit_file` | `edit` | 多 hunk / 多文件更推荐 `apply_patch` |
+| `grep_search` | `grep` | |
+| `glob_search` | `glob` | |
+| `Bash` | `bash` | 始终经过 permission + sandbox |
+
+**实践中重要的扩展:** `apply_patch`、只读 `git`、`browser_*` / `device_*`(仅在 webdev/mobile 解锁时注册)、`task` / 协作别名、jobs、`todo_write`。默认模型目录是**编码核心**;MCP 与 `web_search`/`web_fetch` 在 CLI host 上为 **deferred**,需 `tool_search` 授予。
+
+#### 用这张地图读代码
+
+1. 先读回路:`agent/run-loop.ts`、`agent/tool-executor.ts`。
+2. 追一次受约束的调用:`permissions/` → sandbox → tool execute → 结果写回 transcript。
+3. 追一轮「被告知」的 turn:AGENTS.md 发现 → system prompt 装配 → 模型 `complete()`。
+4. 追一次「被验证」的修复:模型用 `bash` 跑测试 → 可选 `verifier` / `guardian`。
+5. 追恢复:工具被拒 → 模型下一轮;或错误写入 → `undoLastFileChange`。
+6. 追分级授权:preset / autoRun → ask hook → host `request_permission`(ACP)。
+7. 最后再看编排(`subagent/`、mesh)与可观测(`trace/`)。
+
+§2 用完整 user story 串起这些层。§18 给出磁盘上的模块树。
+
+#### 控制面板(可观测性 + token / 花费)
+
+长跑任务用五根杆子控。一条 **trace 脊柱**(`TraceEvent` → activity / `--json` / `--trace-file`)让杆子可见;cost 与 compact API 负责执行。
+
+```
+上下文体积 ──► auto-compact / spill / AGENTS.md maxBytes
+花费 ($)   ──► warnAtUsd(天花板的 0.8×) → maxCostUsd 硬停
+工作量     ──► maxIterations / workBudget / subagent token_budget
+缓存       ──► promptCacheKey + 前缀稳定 + 计价的 cacheReadTokens
+可见性     ──► cost_snapshot + context_compact + --json / --trace-file
+```
+
+细节与 shipped-vs-next:§14(cost)、§16(可观测性)。
+
 ---
 
 ## 2. 端到端例子
@@ -310,14 +408,17 @@ envoy "refactor the auth module to use jose instead of jsonwebtoken, and add a t
    - state = ACTIVE
    → Session
 
-7. turn 循环 (agent.ts)
+7. turn 循环 (agent.ts / agent/run-loop.ts)
    loop:
-     7a. 构造 context:
-         - 加载 AGENTS.md(从 step 2)
-         - 加载 session history
-         - 调 transformContext(剪枝 + 注入)
-         - 调 convertToLlm(过滤到 LLM-visible 消息)
-     7b. 用当前 context 调模型
+     7a. 构造 context(已落地路径 — 无独立 transformContext/llmFilter):
+         - 首次 ensure Setup/SessionStart(`add-context` → 持久 user)
+         - system prompt 已由 host 启动时装配(含 AGENTS.md)
+         - assembleTurnContext(skills / memory index / plan) → ephemeral
+         - UserPromptSubmit(`block` | `add-context`)
+         - 追加用户 prompt(+ 持久 hook context);ephemeral 拼在其后
+         - maybeAutoCompact(budget+summarize → 升级 summary;PreCompact/PostCompact;flush)
+         - messagesForModel = session.messages + ephemeral splice
+     7b. 用当前 context 调模型(`promptCacheKey` = session id)
      7c. 对模型返回的每个事件:
          - text_delta → 追加 assistant/chunk
          - tool_call → 发 PreToolUse hook → 检查 permissions → 执行 → 发 PostToolUse hook
@@ -583,9 +684,17 @@ export class Session {
 
 状态穷举:`loading | active | reloading | compacting | cancelling | failed | closing | closed`。**每个转移都触发一个 hook**(`SessionStart`、`Stop`、`SubagentStop`、`SessionEnd` 等),让用户定义的 hook 能响应状态变化。
 
+> **实现备注(已落地现状):** v0 **没有**带 `compacting…` 字段的显式
+> Session 状态机对象。持久化的 `Session` / `PersistedSession` 负责
+> transcript + metadata; **turn loop、compact、以及 Stop/SessionEnd
+> hooks 落在 `Agent` 上**(`agent.ts` + `agent/run-loop.ts`)。压缩是
+> agent 上的临界区(PreCompact → swap → flush → PostCompact),不是
+> Session 状态转移。上图是概念生命周期;代码里不要期望
+> `session.state === "compacting"`。
+
 ### 3.4 Agent loop(turn)
 
-turn loop 是 `session.run()` 干的事。它是 agent 的真正"心脏"。
+turn loop 是 `session.run()` / `Agent.run()` 干的事。它是 agent 的真正"心脏"。
 
 ```ts
 // src/agent.ts(那个 loop)
@@ -1362,11 +1471,11 @@ Hook 系统是**用户的扩展面**。他们在 `hooks.toml` 里加一条 `[[ho
 
 | 事件 | 什么时候 | Handler 能做什么 |
 |---|---|---|
-| `SessionStart` | Session 加载完,第一轮前 | `add-context` 把指令注入系统 prompt |
-| `UserPromptSubmit` | 用户提交消息 | `block`(不处理)、`add-context` |
+| `SessionStart` | Session 加载完,第一轮前 | `add-context` → 持久 user-role hook-context(UI 隐藏) |
+| `UserPromptSubmit` | 用户提交消息 | `block`(不处理)、`add-context`(持久;UI 隐藏) |
 | `PreToolUse` | tool call 之前 | `block`(不跑 tool)、`modify`(改 input)|
 | `PostToolUse` | tool call 之后 | `modify`(在结果到模型前改)|
-| `PreCompact` | 上下文压缩之前 | `add-context`(注入必须活下来的东西)|
+| `PreCompact` | 任意压缩路径之前 | `block`、`add-context`(压缩后仍保留为 hook-context)|
 | `PostCompact` | 上下文压缩之后 | (主要是 logging)|
 | `Stop` | 主 agent 停止 | (用户可以干预;用新 prompt resume)|
 | `SubagentStop` | sub-agent 停止 | (logging)|
@@ -1710,48 +1819,17 @@ Tools 是类型化的;agent loop 从不调原始函数。每个 tool 有 input s
 | `write` | 写文件(覆盖或创建)| `workspace-write` | 0.001 |
 | `edit` | 应用定向编辑(apply_patch)| `workspace-write` | 0.002 |
 | `bash` | 跑 shell 命令 | `read-only`(默认;validators 可能加限制)| 可变 |
-| `git` | git 操作:status、diff、commit、push、branch、PR | `workspace-write` | 0 |
-| `mcp__*` | MCP tools(动态注册)| per-tool | per-tool |
+| `git` | 只读 git:status、diff、log、branchList | `read-only` | 0 |
+| `task` | 派生 sub-agent(mesh-native)| `read-only` | 0.005 |
+| `mcp__*` | MCP tools(桥接;CLI 上 deferred 至 `tool_search`)| per-tool | per-tool |
 
-> **注意:`task` tool 在 envoy-harness 的 `tools/` 里 *没有*。** Task tool 需要 mesh 连接;它住在 Package 3(`@envoymesh/envoy-harness-adapter`)的 `chain-submit.ts` 里。envoy-harness 本身是 mesh-agnostic。
+**目录策略:** 编码核心(`CODING_BUILTIN_TOOLS`)始终对模型可见。`browser_*` / `device_*` 仅在 sandbox policy 解锁 webdev/mobile 时注册。MCP 与 `web_search` / `web_fetch` 在 CLI/ACP 上 deferred,经 `tool_search` 授予。
 
-### 10.2 git tool(自动 branch/commit/PR)
+### 10.2 git tool(只读)
 
-```ts
-// src/tools/git.ts(草图)
-export const gitTool: ToolDefinition<GitInput, GitOutput> = {
-  name: 'git',
-  description: 'Git operations: status, diff, commit, branch, push, PR creation.',
-  inputSchema: GitInputSchema,
-  outputSchema: GitOutputSchema,
-  requires: 'workspace-write',
-  costUsd: 0,
-  async execute(input, ctx) {
-    switch (input.op) {
-      case 'status': return runGit(['status', '--porcelain'], ctx.cwd)
-      case 'diff': return runGit(['diff', input.ref ?? 'HEAD'], ctx.cwd)
-      case 'commit': {
-        // 如果在 main 上,自动建 branch。
-        const currentBranch = await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], ctx.cwd)
-        if (currentBranch === 'main' || currentBranch === 'master') {
-          const newBranch = `envoy/${ctx.sessionId}-${Date.now()}`
-          await runGit(['checkout', '-b', newBranch], ctx.cwd)
-        }
-        return runGit(['commit', '-m', input.message, '--author', `envoy-harness <envoy@${ctx.ownerId}>`], ctx.cwd)
-      }
-      case 'push': {
-        return runGit(['push', '-u', 'origin', 'HEAD'], ctx.cwd)
-      }
-      case 'pr': {
-        // 用 gh CLI(如果可用);否则清晰报错。
-        return runGh(['pr', 'create', '--title', input.title, '--body', input.body ?? ''], ctx.cwd)
-      }
-    }
-  },
-}
-```
+落地在 `src/tools/builtin/git.ts`:**只读** `status` / `diff` / `log` / `branchList`。写操作(commit、push、checkout -b、PR)走 **`bash`**,由六条 bash validators + sandbox 统一约束。
 
-**Auto-branch** 是杀手级特性:agent commit 时从不意外落到 `main`(或用户任何受保护的 branch)。branch 命名为 `envoy/<sessionId>-<timestamp>`,用户能轻松找到并 squash。
+作为一等 `git` op 的自动 branch/commit/PR 仍是**未来**增强(旧草图不再当作 live contract)。
 
 ### 10.3 Task tool(mesh-native sub-agent)
 
@@ -2449,75 +2527,37 @@ sandbox 的写入(`isError: false`)、精确的成本边界。一个说不出自
 
 ## 14. Cost tracking
 
-Cost 按 **per turn 记,不是 per session 结束记**。
+Cost 在**每次模型响应之后**归因(不是只在 session 结束)。`src/agent/run-loop.ts` 调用 `CostTracker.addUsage`,发出 `cost_snapshot` trace 事件,在 **`maxCostUsd` 的 80%** 告警,超过硬天花板则 **abort**。
 
-```ts
-// src/cost/tracker.ts
-export class CostTracker {
-  private promptTokens = 0
-  private completionTokens = 0
-  private costByProvider = new Map<string, number>()
-  private readonly costCeilingUsd: number
-  private readonly warnAtUsd: number
+### 14.1 已落地(`src/cost.ts`)
 
-  constructor(opts: { costCeilingUsd: number; warnAtUsd: number }) {
-    this.costCeilingUsd = opts.costCeilingUsd
-    this.warnAtUsd = opts.warnAtUsd
-  }
+- `DEFAULT_PRICING` + `computeCost(model, input, output)`(USD / MTok)。
+- `CostTracker`:累计 `inputTokens`、`outputTokens`、可选 `cacheReadTokens`、`costUsd`。
+- **Cache read** 在 adapter 上报时按模型的 **input** 单价计价。
+- `AgentOptions.maxCostUsd` / `--max-cost-usd`(one-shot 默认 $5)。
+- 有天花板时 `warnAtUsd` 默认 `0.8 * maxCostUsd`;首次越过发 `level: "warn"` 的 `cost_snapshot`(继续跑)。
+- 硬超限:abort + transcript 说明(既有 fail-closed)。
+- 可见性:`/cost`、`agent_end.metrics`、由 `cost_snapshot` 投影的 ACP activity。
 
-  /**
-   * 记录一次模型调用。返回调用是否被允许。
-   */
-  recordModelCall(call: { promptTokens: number; completionTokens: number; costUsd: number; provider: string }): { allowed: boolean; reason?: string } {
-    this.promptTokens += call.promptTokens
-    this.completionTokens += call.completionTokens
-    this.costByProvider.set(call.provider, (this.costByProvider.get(call.provider) ?? 0) + call.costUsd)
-    if (this.totalUsd >= this.costCeilingUsd) {
-      return { allowed: false, reason: `cost ceiling ${this.costCeilingUsd} exceeded` }
-    }
-    if (this.totalUsd >= this.warnAtUsd) {
-      // Surface 到 UI 但不停。
-    }
-    return { allowed: true }
-  }
+### 14.2 Token / 上下文控制(相关)
 
-  get totalUsd(): number {
-    let sum = 0
-    for (const v of this.costByProvider.values()) sum += v
-    return sum
-  }
+| 杠杆 | 机制 |
+|------|------|
+| Transcript 体积 | `autoCompactThresholdTokens`(默认 100k;`0` = 关)→ 能放下时用 `compactWithBudget(keep, summarize)`（**budget + 总结被丢弃前缀**，并折叠先前 rolling summary）；dry-run 仍超预算则升级为 **LLM** `compactWithSummary`（与 `/compact --summarize` 共用 `summarizeDroppedMessages`，usage 计入 `CostTracker`）；两条路径成功后都 `flushSession`；`context_compact` trace |
+| 工具洪水 | CLI/ACP/MCP 上 glob/grep 共用 spill root；写入按 `ownerSessionId` 落到 `session-<id>/`（ACP 进程级共享 ToolRegistry 不变） |
+| AGENTS.md | 配置 `project_doc_max_bytes` → `discoverAgentsMd({ maxBytes })` |
+| 工作量 | `maxIterations`、`workBudget`、subagent `token_budget` |
+| 前缀 / 缓存 | `promptCacheKey` = session id;ephemeral 上下文挂在 user message 之后 |
 
-  report(): CostReport {
-    return {
-      totalUsd: this.totalUsd,
-      byProvider: Object.fromEntries(this.costByProvider),
-      promptTokens: this.promptTokens,
-      completionTokens: this.completionTokens,
-    }
-  }
-}
-```
+### 14.3 延后
 
-**用户看到 cost 在涨。** 每个 turn 之后,UI 显示"spent $0.42 of $5.00 cap"。如果一次模型调用会推过 cap,调用被拒绝,模型拿到 `isError: true` 的 `tool_result`("cost ceiling exceeded"),用户被问是否延长 cap 或结束 session。
+- 执行前 `estimator.ts`。
+- 超出「单一 running total」的 per-provider UI。
+- 原生 tokenizer(`context/budget.ts` 仍用 chars/4 估计)。
+- ~~完整 compaction forensic JSONL bump~~ — **已落地** format **v3**(`_kind: "compaction"` + migrate)。
+- ~~多写者 memory locking~~ — **已落地**(`memories/write-lease.ts`)。
 
-### 14.1 执行前 cost 估计
-
-对长跑 task,用户想在 agent 开始**之前**看到 cost 估计。Estimator 看 task 的复杂度(objective 长度、AGENTS.md 大小、类似过去 task 的历史),给一个区间:
-
-```ts
-// src/cost/estimator.ts(草图)
-export async function estimateCost(input: {
-  objective: string
-  agentsMdSize: number
-  historyMean: number  // 类似过去 task 的 mean cost
-}): Promise<{ min: number; max: number; mean: number }> {
-  const base = input.historyMean * 1.2  // 20% buffer
-  const sizeAdjustment = Math.log2(input.agentsMdSize / 4096 + 1) * 0.05
-  return { min: base * 0.5, max: base * 2.0, mean: base + sizeAdjustment }
-}
-```
-
-这是启发式,不是保证。实际 cost 可能超过 max。**Estimator 是设预期,不是 hard limit**(那是 cap)。
+**已落地(约束加固):** 花费已达天花板、或**仅 input token 估价**就会超 `maxCostUsd` 时,在 `complete()` 之前 pre-call refuse(post-usage abort 仍作后盾)。CLI one-shot/REPL 安装与 ACP 相同的 PreToolUse ask 桥(`installCliPermissionAskHook`)。Host 侧 `resolveAgentRuntimeConfig` 对非 danger mode 默认 `sandbox_backend = auto`(显式 `none` 可退出;`policyFromMode` 仍为 `none` 以保持库测试 hermetic)。
 
 ---
 
@@ -2582,53 +2622,40 @@ ALICE 的节点(envoy-harness,继续)
 
 ## 16. Observability
 
-每个 turn 产生一串 `SessionEvent`。用户可以在 TUI、`--json` 输出,或者 web UI(未来)里看到。
+**脊柱规则:**`src/trace/types.ts` 里一条 `TraceEvent` 联合 → 投影(ACP `session/activity` via `activity-format.ts`、CLI `--json`、可选 `--trace-file`)。不要为 host 另造一套 SessionEvent 分类法。
 
-### 16.1 事件类型
+### 16.1 已落地的 trace kind
 
-```ts
-export type SessionEvent = DiscriminatedUnion<{
-  'session_start': { config: ResolvedConfig, agentsMdBytes: number }
-  'session_end': { durationMs: number, costReport: CostReport, totalTurns: number }
-  'turn_start': { turnIndex: number }
-  'user_message': { text: string }
-  'assistant_text_delta': { delta: string }
-  'assistant_message': { content: string, toolCalls: ToolCall[] }
-  'tool_call': { name: string, input: unknown }
-  'tool_result': { name: string, result: unknown, isError: boolean, durationMs: number }
-  'tool_blocked': { name: string, reason: string, by: 'hook' | 'permission' }
-  'tool_denied': { name: string, reason: string, by: 'user' }
-  'hook_fired': { event: HookEventName, handlerCount: number, decision: HookDecision }
-  'permission_asked': { name: string, reason: string, answer: 'allow' | 'deny' | 'allow-session' }
-  'cost_update': { spentUsd: number, ceilingUsd: number, warning?: string }
-  'verifier_fired': { source: VerifierSource, verdict: Verdict, durationMs: number }
-  'turn_end': { turnIndex: number, costUsd: number }
-  'stop': { reason: 'completed' | 'user_stop' | 'cost_ceiling' | 'error' }
-}>
-```
+| Kind | 时机 |
+|------|------|
+| `agent_start` / `agent_end` | `Agent.run` 边界;结束带 metrics |
+| `model_response` | 每次 `complete()`(+ usage) |
+| `tool_call` / `tool_result` | 工具执行前后 |
+| `error` | 失败与 loop hint;可选 `severity: "hint" \| "failure"` |
+| `cost_snapshot` | 每次 `addUsage` 后(`info` / `warn` / `exceeded`) |
+| `context_compact` | 自动或手动 budget/summary compact 后 |
 
-### 16.2 JSON Lines 输出
+默认 `NullTracer`。`--json` → `JsonLinesTracer`(stdout)。`--verbose` → `VerboseTracer`。`--trace-file <path>` 经 JSONL telemetry sink 旁路(`src/trace/telemetry.ts`),带 `dropped` 计数。
+
+持久 **session** JSONL(`$ENVOY_HOME/sessions/<id>.jsonl`)存 transcript + 少量 forensic 事件——补充 live trace,不是每个 `TraceEvent` 的副本。
+
+### 16.2 示例(`--json`)
 
 ```
-$ envoy "summarize src/foo.ts" --json | tee session.jsonl
-{"kind":"session_start","config":{...},"agentsMdBytes":1024}
-{"kind":"user_message","text":"summarize src/foo.ts"}
-{"kind":"turn_start","turnIndex":0}
-{"kind":"assistant_text_delta","delta":"I'll read the file first."}
-{"kind":"tool_call","name":"read","input":{"path":"src/foo.ts"}}
-{"kind":"hook_fired","event":"PreToolUse","handlerCount":2,"decision":{"kind":"continue"}}
-{"kind":"tool_result","name":"read","result":{...},"isError":false,"durationMs":12}
-{"kind":"assistant_text_delta","delta":"\n\nSummary: ..."}
-{"kind":"turn_end","turnIndex":0,"costUsd":0.012}
-{"kind":"stop","reason":"completed"}
-{"kind":"session_end","durationMs":8432,"costReport":{...},"totalTurns":1}
+{"kind":"agent_start","sessionId":"…","model":"gpt-4o","cwd":"…","tools":["read_file","bash"],"ts":"…"}
+{"kind":"model_response","iteration":1,"stopReason":"tool_use","content":[…],"usage":{…},"ts":"…"}
+{"kind":"cost_snapshot","spentUsd":0.012,"ceilingUsd":5,"warnAtUsd":4,"level":"info","inputTokens":1200,"outputTokens":80,"ts":"…"}
+{"kind":"tool_call","iteration":1,"call":{…},"ts":"…"}
+{"kind":"tool_result","iteration":1,"callId":"…","toolName":"read_file","result":{…},"durationMs":12,"ts":"…"}
+{"kind":"context_compact","strategy":"budget","beforeTokens":120000,"afterTokens":58000,"droppedCount":40,"ts":"…"}
+{"kind":"agent_end","stopReason":"end_turn","iterations":3,"toolCalls":2,"metrics":{…},"ts":"…"}
 ```
 
-这种格式 `jq`、trace UI、replay 工具都能消费。
+### 16.3 延后
 
-### 16.3 Session log(持久)
-
-`$ENVOY_HOME/sessions/<sessionId>.jsonl` —— 只追加,每行一个 event。Session 崩溃后可以通过读 log resume。**这是"model-visible means logged"不变量:模型看到的任何东西都能从 log 重建。**
+- 设计期完整 `SessionEvent` 联合(`hook_fired`、`permission_asked`、`verifier_fired` 等)—— call site 就绪后逐步加。
+- OpenTelemetry 导出(JSONL 仍是规范源)。
+- Doctor 对历史 dropped marker 的深挖(超出模块加载/写权限探测)。
 
 ---
 

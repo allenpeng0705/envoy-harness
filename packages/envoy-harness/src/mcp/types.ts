@@ -9,15 +9,13 @@
  * tools) and an MCP server (its tools are
  * exposed to other MCP clients).
  *
- * **v0 scope (T3.3):** this file ships the
- * **type seam** only. The stdio JSON-RPC
- * transport (the actual protocol
- * implementation) lands in a follow-up
- * sub-chunk. Today the registry is empty by
- * default; the host injects a pre-populated
- * registry via `AgentOptions.mcpClients` (or
- * the future T3.3.1 will populate it from the
- * `mcp_servers` TOML config block).
+ * **v0 scope:** types + stdio client +
+ * `registerMcpTools` bridge. The host injects a
+ * pre-populated registry via `AgentOptions.mcpClients`
+ * (CLI wires from the `mcp_servers` TOML block).
+ * Tools must be in ToolRegistry to execute; the
+ * agent auto-bridges once when the host only sets
+ * `mcpClients`.
  *
  * **Why ship the seam first:** the registry is
  * the public surface. Once the types are on

@@ -10,4 +10,9 @@
  * `@envoymesh/envoy-harness` (the root index).
  */
 
-export { discoverAgentsMd, type DiscoveryOptions } from "./discover.js";
+export {
+  defaultUserAgentsMdPath,
+  discoverAgentsMd,
+  loadUserAgentsMdDocs,
+  type DiscoveryOptions,
+} from "./discover.js";

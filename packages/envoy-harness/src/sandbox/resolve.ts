@@ -23,7 +23,7 @@
  * `--sandbox-executor <name>` flag is the user-facing opt-in.
  */
 
-import type { SandboxPolicy } from "../types.js";
+import type { SandboxBackend, SandboxPolicy } from "../types.js";
 import { LandlockSandboxExecutor } from "./backends/landlock.js";
 import { SeatbeltSandboxExecutor } from "./backends/seatbelt.js";
 import {
@@ -36,6 +36,24 @@ import {
   type WindowsSidecarSandboxExecutorOptions,
 } from "./backends/windows-sidecar.js";
 import { NoopSandboxExecutor, type SandboxExecutor } from "./types.js";
+
+/**
+ * Map `auto` to the platform kernel backend. Unknown platforms → `none`.
+ */
+export function defaultSandboxBackendForPlatform(
+  platform: NodeJS.Platform = process.platform,
+): Exclude<SandboxBackend, "auto"> {
+  switch (platform) {
+    case "linux":
+      return "linux-landlock";
+    case "darwin":
+      return "darwin-sandbox";
+    case "win32":
+      return "windows-sandbox";
+    default:
+      return "none";
+  }
+}
 
 export interface ResolveSandboxExecutorOptions {
   policy: SandboxPolicy;
@@ -90,27 +108,51 @@ export function resolveSandboxExecutor(
 
   const platform = options.platform ?? process.platform;
 
-  // Policy-driven resolution. `backend: "none"` is the v1
-  // default (validators only); opt into a kernel sandbox by
-  // setting `policy.backend`.
-  if (options.policy.backend === "linux-landlock") {
+  const backend: Exclude<SandboxBackend, "auto"> =
+    options.policy.backend === "auto"
+      ? defaultSandboxBackendForPlatform(platform)
+      : options.policy.backend;
+
+  // Soft degrade when resolved from `auto` so missing native
+  // addons do not fail-closed every bash in CI / bare hosts.
+  const autoDegrade =
+    options.policy.backend === "auto"
+      ? ({ onUnusable: "noop" as const })
+      : undefined;
+
+  // Policy-driven resolution. Explicit `none` = validators only.
+  if (backend === "linux-landlock") {
     if (platform === "linux") {
-      return new LandlockSandboxExecutor(options.landlock);
+      return new LandlockSandboxExecutor({
+        ...options.landlock,
+        ...autoDegrade,
+      });
     }
     // Linux-only backend requested on a non-Linux host: fall
     // back to noop rather than silently swap. The Agent can
     // still inject a `SandboxExecutor` via its constructor.
     return new NoopSandboxExecutor();
   }
-  if (options.policy.backend === "darwin-sandbox") {
+  if (backend === "darwin-sandbox") {
     if (platform === "darwin") {
-      return new SeatbeltSandboxExecutor(options.seatbelt);
+      return new SeatbeltSandboxExecutor({
+        ...options.seatbelt,
+        ...autoDegrade,
+      });
     }
     return new NoopSandboxExecutor();
   }
-  if (options.policy.backend === "windows-sandbox") {
+  if (backend === "windows-sandbox") {
     if (platform === "win32") {
-      return resolveWindowsExecutor(options);
+      return resolveWindowsExecutor({
+        ...options,
+        ...(autoDegrade !== undefined
+          ? {
+              windowsJob: { ...options.windowsJob, ...autoDegrade },
+              windowsSidecar: { ...options.windowsSidecar, ...autoDegrade },
+            }
+          : {}),
+      });
     }
     return new NoopSandboxExecutor();
   }

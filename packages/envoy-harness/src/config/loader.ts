@@ -376,6 +376,9 @@ function mapKebabToCamel(obj: unknown): Record<string, unknown> {
       case "project_doc_fallback_filenames":
         out["projectDocFallbackFilenames"] = v;
         break;
+      case "project_doc_max_bytes":
+        out["projectDocMaxBytes"] = v;
+        break;
       case "shell_environment_policy":
         out["shellEnvironmentPolicy"] = mapShellEnvPolicy(v);
         break;

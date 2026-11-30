@@ -243,6 +243,11 @@ export const ConfigLayerSchema = z
      */
     projectDocFallbackFilenames: z.array(z.string().min(1)).optional(),
     /**
+     * Hard cap on assembled AGENTS.md (+ fallbacks) bytes
+     * (default 32768). Maps from TOML `project_doc_max_bytes`.
+     */
+    projectDocMaxBytes: z.number().int().positive().optional(),
+    /**
      * Codex-shaped policy for bash/job spawn env.
      * TOML: `[shell_environment_policy]`.
      */

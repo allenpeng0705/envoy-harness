@@ -188,12 +188,60 @@ export function traceEventToActivity(event: TraceEvent): ProtocolActivityEvent {
         costUsd: event.metrics.costUsd,
         stopReason: event.stopReason,
       };
-    case "error":
+    case "error": {
+      const sev = event.severity ?? "failure";
       return {
         ...base,
         kind: "error",
-        summary: `error — ${event.message}`,
+        summary:
+          sev === "hint"
+            ? `hint — ${event.message}`
+            : `error — ${event.message}`,
         message: event.message,
       };
+    }
+    case "cost_snapshot": {
+      const ceil =
+        event.ceilingUsd !== undefined
+          ? ` / $${event.ceilingUsd.toFixed(2)}`
+          : "";
+      const tag =
+        event.level === "warn"
+          ? " (warn)"
+          : event.level === "exceeded"
+            ? " (exceeded)"
+            : "";
+      return {
+        ...base,
+        kind: "cost_snapshot",
+        summary: `cost $${event.spentUsd.toFixed(4)}${ceil}${tag}`,
+        costUsd: event.spentUsd,
+      };
+    }
+    case "context_compact":
+      return {
+        ...base,
+        kind: "context_compact",
+        summary: `compact (${event.strategy}) ${event.beforeTokens}→${event.afterTokens} tok (−${event.droppedCount})`,
+      };
+    case "verifier_fired":
+      return {
+        ...base,
+        kind: "verifier_fired",
+        summary: `verifier ${event.combinedKind} [${event.sources.join(",")}]${event.escalated ? " escalated" : ""}`,
+      };
+    case "orchestration": {
+      const bits: string[] = [event.phase];
+      if (event.teamName !== undefined) bits.push(event.teamName);
+      if (event.agentId !== undefined) bits.push(event.agentId);
+      if (event.jobId !== undefined) bits.push(event.jobId);
+      if (event.status !== undefined) bits.push(event.status);
+      if (event.detail !== undefined) bits.push(event.detail);
+      return {
+        ...base,
+        kind: "orchestration",
+        summary: bits.join(" · "),
+      };
+    }
   }
 }

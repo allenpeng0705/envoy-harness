@@ -122,7 +122,32 @@ describe("CostTracker", () => {
       inputTokens: 0,
       outputTokens: 0,
       costUsd: 0,
+      cacheReadTokens: 0,
     });
+  });
+
+  it("prices cacheReadTokens at the input rate", () => {
+    // 1M cache read at gpt-4o input ($2.5/1M) = $2.5
+    expect(computeCost("gpt-4o", 0, 0, DEFAULT_PRICING, 1_000_000)).toBeCloseTo(
+      2.5,
+      6,
+    );
+    const t = new CostTracker({ model: "gpt-4o" });
+    t.addUsage({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 1_000_000 });
+    expect(t.total().cacheReadTokens).toBe(1_000_000);
+    expect(t.total().costUsd).toBeCloseTo(2.5, 6);
+  });
+
+  it("fires warn level once when crossing warnAtUsd", () => {
+    const t = new CostTracker({
+      model: "gpt-4o",
+      warnAtUsd: 0.01,
+      ceilingUsd: 1,
+    });
+    t.addUsage({ inputTokens: 5_000, outputTokens: 0 }); // $0.0125
+    expect(t.snapshotLevel()).toBe("warn");
+    expect(t.hasWarned()).toBe(true);
+    expect(t.snapshotLevel()).toBe("info");
   });
 
   it("accumulates usage across multiple addUsage calls", () => {
@@ -146,6 +171,7 @@ describe("CostTracker", () => {
     // 1M claude-haiku-4 input = $1.0
     // Total: $3.5
     expect(t.total().costUsd).toBeCloseTo(3.5, 6);
+    expect(t.currentModel).toBe("claude-haiku-4");
   });
 
   it("counts tokens for unknown models (just doesn't add cost)", () => {
@@ -155,6 +181,8 @@ describe("CostTracker", () => {
     expect(total.inputTokens).toBe(1000);
     expect(total.outputTokens).toBe(500);
     expect(total.costUsd).toBe(0);
+    // Unknown override must not clobber currentModel (pre-call admission).
+    expect(t.currentModel).toBe("gpt-4o");
   });
 
   it("reset() clears the totals", () => {

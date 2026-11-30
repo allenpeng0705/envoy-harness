@@ -1,5 +1,5 @@
 /**
- * team / mcp / doctor / tui / web argv parsers.
+ * team / mcp / doctor / scoreboard / tui / web argv parsers.
  */
 
 import {
@@ -7,6 +7,7 @@ import {
   type TeamParsedArgs,
   type McpParsedArgs,
   type DoctorParsedArgs,
+  type ScoreboardShowParsedArgs,
   type ConfigDumpParsedArgs,
   type TuiParsedArgs,
   type WebParsedArgs,
@@ -168,6 +169,82 @@ export function parseConfigArgs(argv: ReadonlyArray<string>): ConfigDumpParsedAr
   }
   if (!sawDump && !out.help && !out.version) {
     throw new ArgvError("usage: envoy-harness config dump [--json] [--effective]");
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// scoreboard show (verifier self-evolution audit)
+// ---------------------------------------------------------------------------
+
+export function parseScoreboardArgs(
+  argv: ReadonlyArray<string>,
+): ScoreboardShowParsedArgs {
+  const out: ScoreboardShowParsedArgs = {
+    subcommand: "scoreboard",
+    action: "show",
+    help: false,
+    version: false,
+    json: false,
+  };
+  let sawShow = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "scoreboard") continue;
+    if (arg === "show") {
+      sawShow = true;
+      continue;
+    }
+    if (arg === "--help") {
+      out.help = true;
+      continue;
+    }
+    if (arg === "--version") {
+      out.version = true;
+      continue;
+    }
+    if (arg === "--json") {
+      out.json = true;
+      continue;
+    }
+    if (arg === "--cwd") {
+      const next = argv[++i];
+      if (next === undefined) throw new ArgvError("--cwd requires a value");
+      out.cwd = next;
+      continue;
+    }
+    if (arg === "--scoreboard") {
+      const next = argv[++i];
+      if (next === undefined) {
+        throw new ArgvError("--scoreboard requires a value");
+      }
+      out.scoreboard = next;
+      continue;
+    }
+    if (arg === "--adoptions") {
+      const next = argv[++i];
+      if (next === undefined) {
+        throw new ArgvError("--adoptions requires a value");
+      }
+      out.adoptions = next;
+      continue;
+    }
+    if (arg === "--limit") {
+      const next = argv[++i];
+      if (next === undefined) throw new ArgvError("--limit requires a value");
+      const n = Number(next);
+      if (!Number.isFinite(n) || n < 1 || !Number.isInteger(n)) {
+        throw new ArgvError("--limit must be a positive integer");
+      }
+      out.limit = n;
+      continue;
+    }
+    throw new ArgvError(`unknown flag for scoreboard subcommand: ${arg}`);
+  }
+  if (!sawShow && !out.help && !out.version) {
+    throw new ArgvError(
+      "usage: envoy-harness scoreboard show [--json] [--cwd <path>] [--scoreboard <path>] [--adoptions <path>] [--limit <n>]",
+    );
   }
   return out;
 }

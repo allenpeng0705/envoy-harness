@@ -79,6 +79,7 @@ export class PeerMeshSubmitter implements MeshSubmitter {
     | ((result: SubagentResult, record: SubagentRecord) => void)
     | undefined;
   #spawned: SubagentRecord[] = [];
+  /** Public id (sessionId) → handle. Also aliased by correlationId. */
   #handles = new Map<string, ContinuableSubagentHandle>();
 
   constructor(options: PeerMeshSubmitterOptions) {
@@ -114,9 +115,9 @@ export class PeerMeshSubmitter implements MeshSubmitter {
    * R4.9b — non-blocking spawn over `peer/submitContinuable`.
    * Blocking `submit()` is unchanged.
    *
-   * `autoSettleAfterIdle` is forwarded to the peer (default false).
-   * `interrupt` / `close` enqueue RPCs; `send` / `waitSettle` drain
-   * that queue so control is ordered before observe.
+   * Public handle id matches `sessionId` (same contract as local), so
+   * `list_agents` → `send_message` works. Wire RPCs still use
+   * `correlationId` internally.
    */
   submitContinuable(
     input: SubagentInput,
@@ -139,6 +140,9 @@ export class PeerMeshSubmitter implements MeshSubmitter {
       objective: input.objective,
       startedAt: new Date().toISOString(),
       status: "running",
+      ...(options.ownerSessionId !== undefined
+        ? { ownerSessionId: options.ownerSessionId }
+        : {}),
     };
     this.#spawned.push(record);
 
@@ -146,6 +150,7 @@ export class PeerMeshSubmitter implements MeshSubmitter {
     let startPromise: Promise<void> | undefined;
     let sessionId = record.sessionId;
     let closedLocally = false;
+    let parentAbortListener: (() => void) | undefined;
     /** Serializes interrupt/close RPCs; send/waitSettle await it. */
     let controlQueue: Promise<void> = Promise.resolve();
 
@@ -158,6 +163,27 @@ export class PeerMeshSubmitter implements MeshSubmitter {
       return next;
     };
 
+    const indexHandle = (
+      handle: ContinuableSubagentHandle,
+      publicId: string,
+    ): void => {
+      this.#handles.set(publicId, handle);
+      this.#handles.set(correlationId, handle);
+    };
+
+    const rekeyPublicId = (from: string, to: string): void => {
+      if (from === to) return;
+      const h = this.#handles.get(from);
+      if (h === undefined) return;
+      this.#handles.delete(from);
+      this.#handles.set(to, h);
+    };
+
+    const dropHandle = (): void => {
+      this.#handles.delete(sessionId);
+      this.#handles.delete(correlationId);
+    };
+
     const markSettled = (result: SubagentResult): void => {
       if (settledResult !== undefined) return;
       settledResult = result;
@@ -165,13 +191,26 @@ export class PeerMeshSubmitter implements MeshSubmitter {
       if (record.completedAt === undefined) {
         record.completedAt = new Date().toISOString();
       }
+      if (
+        options.parentSignal !== undefined &&
+        parentAbortListener !== undefined
+      ) {
+        options.parentSignal.removeEventListener(
+          "abort",
+          parentAbortListener,
+        );
+        parentAbortListener = undefined;
+      }
+      dropHandle();
       this.#onSubagentSettle?.(result, { ...record });
       options.onSettle?.(result, { ...record });
     };
 
     const resultFromStatus = (st: PeerTaskStatusResult): SubagentResult => {
+      const prevSessionId = sessionId;
       applyStatusToRecord(record, st);
       sessionId = st.sessionId;
+      rekeyPublicId(prevSessionId, sessionId);
       if (st.result !== undefined) {
         return signedResultToSubagentResult(st.result.result, st.result.verdict);
       }
@@ -191,8 +230,10 @@ export class PeerMeshSubmitter implements MeshSubmitter {
             input: wireInput,
             autoSettleAfterIdle,
           });
+          const prevSessionId = sessionId;
           sessionId = started.sessionId;
           record.sessionId = started.sessionId;
+          rekeyPublicId(prevSessionId, sessionId);
           if (started.status !== "running") {
             const st = await this.#client.taskStatus({ correlationId });
             if (st.settled) markSettled(resultFromStatus(st));
@@ -213,7 +254,7 @@ export class PeerMeshSubmitter implements MeshSubmitter {
     void ensureStarted();
 
     if (options.parentSignal !== undefined) {
-      const onParentAbort = () => {
+      const onParentAbort = (): void => {
         void enqueueControl(async () => {
           await ensureStarted();
           if (settledResult !== undefined) return;
@@ -223,6 +264,7 @@ export class PeerMeshSubmitter implements MeshSubmitter {
           });
         });
       };
+      parentAbortListener = onParentAbort;
       if (options.parentSignal.aborted) onParentAbort();
       else {
         options.parentSignal.addEventListener("abort", onParentAbort, {
@@ -233,7 +275,9 @@ export class PeerMeshSubmitter implements MeshSubmitter {
 
     const handle: ContinuableSubagentHandle = {
       get id() {
-        return correlationId;
+        // Match local ContinuableSubagentRegistry: public id === sessionId
+        // so list_agents / send_message share one contract.
+        return sessionId;
       },
       get sessionId() {
         return sessionId;
@@ -318,7 +362,7 @@ export class PeerMeshSubmitter implements MeshSubmitter {
       status: () => ({ ...record }),
     };
 
-    this.#handles.set(correlationId, handle);
+    indexHandle(handle, sessionId);
     return handle;
   }
 

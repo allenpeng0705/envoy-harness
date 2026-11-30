@@ -73,5 +73,6 @@ export {
 
 export {
   resolveSandboxExecutor,
+  defaultSandboxBackendForPlatform,
   type ResolveSandboxExecutorOptions,
 } from "./resolve.js";

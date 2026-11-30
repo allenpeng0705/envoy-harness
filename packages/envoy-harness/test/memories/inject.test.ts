@@ -107,8 +107,8 @@ describe("buildIndexFragment (pre-fetched list)", () => {
     const f = buildIndexFragment(list);
     const text = f.render();
     expect(text).toMatch(/Available memories/);
-    expect(text).toMatch(/- \[alpha\]/);
-    expect(text).toMatch(/- \[bravo\]/);
+    expect(text).toMatch(/- \[memory:alpha\]/);
+    expect(text).toMatch(/- \[memory:bravo\]/);
     // Tags are shown for `alpha` (it has tags) but
     // not for `bravo` (empty tags).
     expect(text).toMatch(/\[a\]/);

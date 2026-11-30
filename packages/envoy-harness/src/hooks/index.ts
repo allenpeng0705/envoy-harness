@@ -34,6 +34,7 @@ export type { HookDecision } from "../types.js";
 
 export {
   HOOK_CONTEXT_PREFIX,
+  collectStartupHookContexts,
   fireNotification,
   firePermissionRequest,
   firePostCompact,

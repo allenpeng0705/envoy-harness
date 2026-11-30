@@ -64,6 +64,20 @@ export interface RunParsedArgs {
   /** `--max-cost-usd <n>`: cost ceiling (Phase 2). */
   maxCostUsd: number | undefined;
   /**
+   * `--auto-compact-tokens <n>`: auto-compact when estimated transcript
+   * tokens exceed N (default 100000; `0` disables).
+   */
+  autoCompactThresholdTokens: number | undefined;
+  /**
+   * `--auto-compact-keep <n>`: keep-target for budget compact (default 60000).
+   */
+  autoCompactKeepTokens: number | undefined;
+  /**
+   * `--trace-file <path>`: append JSONL trace events to a file (tees with
+   * `--json` / default null tracer).
+   */
+  traceFile: string | undefined;
+  /**
    * `--no-subagents`: disable the default LocalMeshSubmitter / `task` tool
    * (R8.1 — sub-agents are on by default for standalone CLI).
    */
@@ -280,6 +294,27 @@ export interface DoctorParsedArgs {
   sessionDir?: string | undefined;
 }
 
+/**
+ * Args for `envoy-harness scoreboard show` — verifier
+ * self-evolution audit (not mesh reputation `/scoreboard`).
+ */
+export interface ScoreboardShowParsedArgs {
+  subcommand: "scoreboard";
+  action: "show";
+  help: boolean;
+  version: boolean;
+  /** Machine-readable JSON on stdout. */
+  json: boolean;
+  /** Override working directory for default `.envoymesh/` paths. */
+  cwd?: string | undefined;
+  /** Override `verifier-scoreboard.yaml` path. */
+  scoreboard?: string | undefined;
+  /** Override `federated-adoptions.yaml` path. */
+  adoptions?: string | undefined;
+  /** Max scoreboard entries to print (default: all). */
+  limit?: number | undefined;
+}
+
 /** Args for `envoy-harness config dump`. */
 export interface ConfigDumpParsedArgs {
   subcommand: "config";
@@ -321,6 +356,7 @@ export type ParsedArgs =
   | SelfEvolveParsedArgs
   | TeamParsedArgs
   | DoctorParsedArgs
+  | ScoreboardShowParsedArgs
   | ConfigDumpParsedArgs
   | McpParsedArgs
   | TuiParsedArgs

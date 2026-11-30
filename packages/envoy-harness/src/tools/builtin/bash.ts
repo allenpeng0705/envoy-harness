@@ -59,6 +59,7 @@ import type {
   ToolResult,
   ToolResultMeta,
 } from "../types.js";
+import type { SpillStore } from "../../spill/store.js";
 import { retainHeadBytes } from "../../util/retention.js";
 
 /** Default timeout for a bash command, in milliseconds. */
@@ -94,6 +95,13 @@ type BashParams = z.infer<typeof bashParameters>;
 export interface MakeBashToolOptions {
   /** When set, `background: true` starts a job instead of blocking. */
   jobs?: JobRegistry;
+  /**
+   * When set, oversized stdout/stderr results are spilled to disk and
+   * replaced with a short locator (same spill store as glob/grep).
+   */
+  spill?: SpillStore;
+  /** Override spill inline budget (chars). */
+  spillMaxInlineChars?: number;
 }
 
 /**
@@ -104,6 +112,8 @@ export function makeBashTool(options: MakeBashToolOptions = {}): Tool<
   typeof bashParameters
 > {
   const jobs = options.jobs;
+  const spill = options.spill;
+  const spillMaxInlineChars = options.spillMaxInlineChars;
 
   return {
     name: "bash",
@@ -116,10 +126,31 @@ export function makeBashTool(options: MakeBashToolOptions = {}): Tool<
       "very long-running or verbose commands." +
       (jobs !== undefined
         ? " Set `background: true` to start the command as a job and return its id immediately."
+        : "") +
+      (spill !== undefined
+        ? " Oversized output may be spilled to disk; use spill_read or read_file."
         : ""),
     parameters: bashParameters,
     async execute(args, ctx): Promise<ToolResult> {
-      return executeBash(args, ctx, jobs);
+      const result = await executeBash(args, ctx, jobs);
+      if (spill === undefined) return result;
+      const body =
+        typeof result.content === "string"
+          ? result.content
+          : JSON.stringify(result.content);
+      if (body.length === 0) return result;
+      const spilled = await spill.maybeSpill(body, {
+        label: "bash",
+        ownerSessionId: ctx.session.id,
+        ...(spillMaxInlineChars !== undefined
+          ? { maxInlineChars: spillMaxInlineChars }
+          : {}),
+      });
+      if (!spilled.spilled) return result;
+      return {
+        ...result,
+        content: spilled.content,
+      };
     },
   };
 }

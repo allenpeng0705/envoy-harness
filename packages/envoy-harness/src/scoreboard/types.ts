@@ -44,9 +44,10 @@ import {
  * cryptographic anchor — without it, a malicious process could
  * rewrite the scoreboard.
  *
- * **v0 signature:** a SHA-256 of the canonical JSON payload.
- * Real Ed25519 signing is a follow-up (requires the owner key,
- * which is a separate concern; see `notes/pending/owner-key.md`).
+ * **Signatures:** `ed25519:<base64>` when an owner private key is
+ * configured (`ENVOY_OWNER_KEY_PATH` / `ENVOY_OWNER_PRIVATE_KEY_PEM`);
+ * otherwise a legacy SHA-256 hex of the canonical payload (still
+ * verified for corruption detection / backward compat).
  */
 export const ScoreboardEntrySchema = z.object({
   /** Monotonic version. Starts at 1; never resets. */
@@ -65,10 +66,21 @@ export const ScoreboardEntrySchema = z.object({
   nRuns: z.number().int().nonnegative(),
   /** Whether the candidate was adopted or rolled back. */
   status: z.enum(["kept", "reverted"]),
-  /** Cryptographic anchor. v0: SHA-256 hash. Phase 2+: Ed25519. */
+  /** Cryptographic anchor: `ed25519:…` or legacy SHA-256 hex. */
   ownerSignature: z.string().min(1),
   /** ISO 8601 timestamp. */
   createdAt: z.string().datetime(),
+  /**
+   * Rule names selected by this cycle (federated adopt resolves
+   * these against the local DEFAULT_RULES / committed ruleset).
+   * Optional for backward compat with pre-federation entries.
+   */
+  ruleNames: z.array(z.string().min(1)).optional(),
+  /**
+   * Additive AGENTS.md markdown appended on commit (never a
+   * full-file rewrite). Optional.
+   */
+  agentsMdDelta: z.string().min(1).max(4_000).optional(),
 });
 export type ScoreboardEntry = z.infer<typeof ScoreboardEntrySchema>;
 

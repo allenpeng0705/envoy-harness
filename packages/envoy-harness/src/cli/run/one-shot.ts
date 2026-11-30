@@ -20,39 +20,28 @@
  */
 import {
   Agent,
-  BUILTIN_TOOLS,
   ConfigLoadError,
-  EXIT_ERROR,
   EXIT_USAGE,
   HookRegistry,
-  JsonLinesTracer,
   LocalMemoryStore,
   createDecisionClient,
   loadConfigStack,
   loadConfigWithImport,
   mergeDecisionConfig,
-  NullTracer,
   ToolRegistry,
-  VerboseTracer,
   type ConfigLayer,
   type Session,
   type SessionMetadata,
   DEFAULT_RETRY_POLICY,
   buildAgentSystemPrompt,
   fireSessionEnd,
-  fireSessionStart,
-  fireSetup,
-  renderHookContext,
   projectConfigWarning,
   systemPromptOptionsFromConfig,
 } from "../../index.js";
-import { wireEnvironmentTools } from "../../environment/index.js";
-import { wireMcpClientsFromConfig } from "../../mcp/index.js";
 import { policyFromMode } from "../../permissions/policy.js";
 import * as path from "node:path";
 import { resolveSession } from "../../session/resolve.js";
 import type { ParsedArgs } from "../argv.js";
-import { wireCordisExtensions } from "../../cordis/wire-from-config.js";
 import { CliError } from "./errors.js";
 import {
   DEFAULT_MAX_COST_USD,
@@ -265,23 +254,39 @@ export async function runAgent(
   // restores the directory the session was created in.
   cwd = session.metadata.cwd;
 
+  if (parsed.permissionPreset !== undefined) {
+    configLayer = {
+      ...configLayer,
+      permissionPreset: parsed.permissionPreset,
+    };
+  }
   const tools = new ToolRegistry();
-  for (const t of BUILTIN_TOOLS) tools.register(t);
-  const mcpWire = await wireMcpClientsFromConfig(
-    configLayer.mcpServers,
+  const { wireDefaultTools } = await import("./wire-default-tools.js");
+  const approvalForRuntime =
+    configLayer.askForApproval ??
+    (parsed.approval !== undefined
+      ? (parsed.approval as
+          | "unless-trusted"
+          | "on-request"
+          | "granular"
+          | "never")
+      : undefined);
+  const wired = await wireDefaultTools({
     tools,
-  );
-  // Phase C: jobs / web / terminal (Cordis-free L3 ports).
-  const environment = wireEnvironmentTools(tools, {
+    cwd,
+    configLayer,
+    runtimeDefaults: {
+      permissionMode: effectiveMode ?? "read-only",
+      ...(approvalForRuntime !== undefined
+        ? { askForApproval: approvalForRuntime }
+        : {}),
+    },
+    sessionDir: defaultSessionDir(parsed),
     ...(options.skills !== undefined ? { skills: options.skills } : {}),
   });
-  const cordisWire = await wireCordisExtensions({
-    plugins: configLayer.cordisPlugins,
-    cwd,
-    tools,
-    environment,
-  });
-  const jobRegistry = cordisWire.jobs;
+  const environment = wired.environment;
+  const mcpWire = wired.mcpWire;
+  const jobRegistry = wired.jobRegistry;
   const hooks = options.hooks ?? new HookRegistry();
 
   // Build the sandbox executor from CLI flags (opt-in).
@@ -310,6 +315,10 @@ export async function runAgent(
   };
   const { applyPowerFeatureFlags } = await import("./power-flags.js");
   applyPowerFeatureFlags(agentOptions, parsed);
+  // Tools layer: deferred MCP / web_* need tool_search on CLI hosts.
+  if (agentOptions.enableToolSearch !== false) {
+    agentOptions.enableToolSearch = true;
+  }
   if (parsed.maxTurns !== undefined) {
     agentOptions.maxIterations = parsed.maxTurns;
   }
@@ -379,6 +388,7 @@ export async function runAgent(
     memoryRoot:
       process.env["ENVOY_MEMORY_DIR"] ?? path.join(cwd, "memories"),
   });
+  agentOptions.spillStore = wired.spill;
   agentOptions.skills = environment.skills;
   if (configLayer.shellEnvironmentPolicy !== undefined) {
     agentOptions.shellEnvironmentPolicy = configLayer.shellEnvironmentPolicy;
@@ -392,28 +402,12 @@ export async function runAgent(
       | "granular"
       | "never";
   }
-  // Apply ConfigLayer sandbox extras on top of session mode.
-  {
-    if (parsed.permissionPreset !== undefined) {
-      configLayer = {
-        ...configLayer,
-        permissionPreset: parsed.permissionPreset,
-      };
-    }
-    const { resolveAgentRuntimeConfig } = await import("../../config/apply.js");
-    const runtime = resolveAgentRuntimeConfig(cwd, configLayer, {
-      permissionMode: effectiveMode ?? "read-only",
-      ...(agentOptions.approval !== undefined
-        ? { askForApproval: agentOptions.approval }
-        : {}),
-    });
-    agentOptions.sandboxPolicy = runtime.sandboxPolicy;
-    if (runtime.autoRun !== undefined) {
-      agentOptions.autoRun = runtime.autoRun;
-    }
-    if (runtime.permissionPreset !== undefined) {
-      agentOptions.permissionPreset = runtime.permissionPreset;
-    }
+  agentOptions.sandboxPolicy = wired.sandboxPolicy;
+  if (wired.autoRun !== undefined) {
+    agentOptions.autoRun = wired.autoRun;
+  }
+  if (wired.permissionPreset !== undefined) {
+    agentOptions.permissionPreset = wired.permissionPreset;
   }
   if (options.askHandler) {
     agentOptions.askHandler = options.askHandler;
@@ -422,24 +416,30 @@ export async function runAgent(
     // web, etc.) injects a real UI handler via RunOptions.
     agentOptions.askHandler = defaultAskHandler;
   }
-  // F9.4: when --json is set, wire a JsonLinesTracer
-  // to stdout. The trace events stream alongside the
-  // final text; downstream tools (jq, a viewer) parse
-  // the stream.
-  if (parsed.json) {
-    agentOptions.tracer = new JsonLinesTracer(stdout);
-  } else if (parsed.verbose) {
-    // F-fix: `--verbose` prints human-readable tool-call lines
-    // to stderr (JSON Lines takes precedence when both are set).
-    agentOptions.tracer = new VerboseTracer(stderr);
-  } else if (options.tracer) {
-    // Programmatic injection takes precedence (the host
-    // might want a different sink — file, websocket, etc.).
-    agentOptions.tracer = options.tracer;
-  } else {
-    // Default: NullTracer (no observable side effect).
-    agentOptions.tracer = new NullTracer();
+  if (parsed.autoCompactThresholdTokens !== undefined) {
+    agentOptions.autoCompactThresholdTokens =
+      parsed.autoCompactThresholdTokens;
   }
+  if (parsed.autoCompactKeepTokens !== undefined) {
+    agentOptions.autoCompactKeepTokens = parsed.autoCompactKeepTokens;
+  }
+  // F9.4 + §16: --json / --verbose / --trace-file compose a Tracer.
+  const { composeCliTracer } = await import("./trace-wiring.js");
+  const composed = composeCliTracer({
+    json: parsed.json === true,
+    verbose: parsed.verbose === true,
+    ...(parsed.traceFile !== undefined ? { traceFile: parsed.traceFile } : {}),
+    stdout,
+    stderr,
+    ...(options.tracer !== undefined ? { injected: options.tracer } : {}),
+    onDropped: (err) => {
+      stderr.write(
+        `[envoy-harness] trace-file write failed: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
+    },
+  });
+  agentOptions.tracer = composed.tracer;
+  const telemetryFlush = composed.telemetry?.flush?.bind(composed.telemetry);
   // Late-bound so child spawn inherits the live parent's permission/sandbox.
   const parentRef: { agent?: Agent } = {};
   // R8.1 — default LocalMeshSubmitter so standalone CLI gets `task`.
@@ -478,46 +478,35 @@ export async function runAgent(
       };
     }
   }
+  {
+    const { wireVerifyLayer } = await import("./wire-verify-layer.js");
+    const verify = wireVerifyLayer({
+      tools,
+      stateDir: path.join(cwd, ".envoymesh"),
+      sessionId: session.id,
+      model,
+      ...(parsed.provider !== undefined
+        ? { workerProvider: parsed.provider }
+        : {}),
+    });
+    Object.assign(agentOptions, verify.agentOptions);
+  }
   const agent = new Agent(agentOptions);
+  // Constrain: wire PreToolUse asks (ACP parity). Headless defaultAskHandler
+  // denies asks — use safe-only mapping for on-request so reads still run.
+  {
+    const { installCliPermissionAskHook } = await import(
+      "./permission-ask-wiring.js"
+    );
+    installCliPermissionAskHook(agent, {
+      headlessDenyHandler: options.askHandler === undefined,
+    });
+  }
   parentRef.agent = agent;
 
-  // `Setup` runs once for this process; `SessionStart` per session. Both
-  // may contribute `add-context`, which is injected as durable user-role
-  // context (chat hosts already hide that shape) so it survives resume.
-  const setup = await fireSetup(agent.hooks, { cwd, sessionId: agent.session.id });
-  if (setup.blocked !== undefined) {
-    throw new CliError(`Setup hook refused to start: ${setup.blocked}`, EXIT_ERROR);
-  }
-  const started = await fireSessionStart(agent.hooks, {
-    sessionId: agent.session.id,
-    cwd,
-  });
-  if (started.blocked !== undefined) {
-    throw new CliError(
-      `SessionStart hook refused this session: ${started.blocked}`,
-      EXIT_ERROR,
-    );
-  }
-  for (const context of [setup.context, started.context]) {
-    if (context.length > 0) {
-      agent.session.appendMessage("user", [{ type: "text", text: context }]);
-    }
-  }
-  void renderHookContext;
-
-  // Phase B / Item 15.2: register any hooks loaded from
-  // the config layer. The `hooks` field is produced by
-  // the codex / deepseek importers (via
-  // `loadConfigWithImport`) or by a native TOML config.
-  // Registration is idempotent — the disposer returned
-  // by `registerHooksFromConfig` unregisters everything
-  // it registered, but the runner's lifetime is one
-  // process, so we don't actually need the disposer
-  // (it's just for the type contract).
+  // Register config hooks before the first `agent.run()` so Setup /
+  // SessionStart (fired inside the run loop) see them.
   if (configLayer.hooks !== undefined && configLayer.hooks.length > 0) {
-    // Lazy import to keep the one-shot module's import
-    // graph small for callers that don't use the hooks
-    // path.
     const { registerHooksFromConfig } = await import(
       "../../hooks/register-from-config.js"
     );
@@ -647,6 +636,9 @@ export async function runAgent(
     // F-fix: make sure the transcript is durable before the CLI
     // returns (PersistedSession's appends are fire-and-forget).
     await session.flush();
+    if (telemetryFlush !== undefined) {
+      await telemetryFlush().catch(() => undefined);
+    }
 
     // 5. Print the result.
     const text = result.content
@@ -658,8 +650,8 @@ export async function runAgent(
     }
 
     await environment.dispose().catch(() => undefined);
-    if (cordisWire.cordisDispose !== undefined) {
-      await cordisWire.cordisDispose().catch(() => undefined);
+    if (wired.cordisDispose !== undefined) {
+      await wired.cordisDispose().catch(() => undefined);
     }
     if (mcpWire !== undefined) {
       await mcpWire.dispose().catch(() => undefined);
@@ -674,6 +666,17 @@ export async function runAgent(
       toolCalls: result.toolCalls,
     };
   } finally {
+    // Session-end memory consolidation (opt-out via /memory off or
+    // ENVOY_MEMORY_CONSOLIDATE=0). Best-effort; never blocks exit.
+    const { maybeConsolidateSessionMemories } = await import(
+      "../../memories/session-end.js"
+    );
+    await maybeConsolidateSessionMemories(agent).catch(() => undefined);
+    if (agent.spillStore !== undefined) {
+      await agent.spillStore
+        .purgeOwner(agent.getSessionId())
+        .catch(() => undefined);
+    }
     // `SessionEnd` is an observer: fire it on every exit path (success,
     // error, or abort) so a hook can archive or report on the session.
     await fireSessionEnd(agent.hooks, {

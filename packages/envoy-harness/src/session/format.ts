@@ -1,18 +1,22 @@
 /**
- * R4.3 — persisted session format versions + header helpers.
+ * R4.3 + memory forensics — persisted session format versions + header helpers.
  *
  * Adjacent-successor discipline: readers accept supported versions;
  * writers emit the current version; migrations are explicit (never
  * silent on open).
+ *
+ * **v3:** typed append-only `_kind: "compaction"` records (resume /
+ * mesh forensics). Legacy `_kind: "event"` with `kind: "compact"`
+ * remains valid.
  */
 
 import type { SessionMetadata } from "../session.js";
 
-/** Current writer format. Bumped in R4.3 for `generation`. */
-export const PERSISTED_SESSION_FORMAT_VERSION = 2 as const;
+/** Current writer format. Bumped for typed compaction records. */
+export const PERSISTED_SESSION_FORMAT_VERSION = 3 as const;
 
 /** Versions `PersistedSession.open` may load without migrating. */
-export const SUPPORTED_SESSION_FORMAT_VERSIONS = [1, 2] as const;
+export const SUPPORTED_SESSION_FORMAT_VERSIONS = [1, 2, 3] as const;
 
 export type SupportedSessionFormatVersion =
   (typeof SUPPORTED_SESSION_FORMAT_VERSIONS)[number];
@@ -138,5 +142,77 @@ export function buildSessionEvent(
     ...(fields?.detail !== undefined ? { detail: fields.detail } : {}),
     ...(fields?.sessionId !== undefined ? { sessionId: fields.sessionId } : {}),
     ...(fields?.jobId !== undefined ? { jobId: fields.jobId } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// v3 — typed compaction forensic record
+// ---------------------------------------------------------------------------
+
+export type CompactionStrategy =
+  | "drop"
+  | "summary"
+  | "budget"
+  | "budget+summary"
+  | "remote";
+
+/**
+ * Append-only compaction forensic line (`_kind: "compaction"`).
+ * Not model context — resume / mesh / ops only.
+ */
+export interface SessionCompactionRecord {
+  readonly _kind: "compaction";
+  readonly at: string;
+  readonly strategy: CompactionStrategy;
+  readonly beforeMessages: number;
+  readonly afterMessages: number;
+  readonly droppedCount: number;
+  readonly beforeTokens?: number;
+  readonly afterTokens?: number;
+  readonly score?: number;
+  readonly rollingSummaryKey?: string;
+  readonly summarized?: boolean;
+  readonly detail?: string;
+}
+
+export function isSessionCompactionRecord(
+  value: unknown,
+): value is SessionCompactionRecord {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    v._kind === "compaction" &&
+    typeof v.at === "string" &&
+    typeof v.strategy === "string" &&
+    typeof v.beforeMessages === "number" &&
+    typeof v.afterMessages === "number" &&
+    typeof v.droppedCount === "number"
+  );
+}
+
+export function buildSessionCompactionRecord(
+  fields: Omit<SessionCompactionRecord, "_kind" | "at"> & { at?: string },
+): SessionCompactionRecord {
+  return {
+    _kind: "compaction",
+    at: fields.at ?? new Date().toISOString(),
+    strategy: fields.strategy,
+    beforeMessages: fields.beforeMessages,
+    afterMessages: fields.afterMessages,
+    droppedCount: fields.droppedCount,
+    ...(fields.beforeTokens !== undefined
+      ? { beforeTokens: fields.beforeTokens }
+      : {}),
+    ...(fields.afterTokens !== undefined
+      ? { afterTokens: fields.afterTokens }
+      : {}),
+    ...(fields.score !== undefined ? { score: fields.score } : {}),
+    ...(fields.rollingSummaryKey !== undefined
+      ? { rollingSummaryKey: fields.rollingSummaryKey }
+      : {}),
+    ...(fields.summarized !== undefined
+      ? { summarized: fields.summarized }
+      : {}),
+    ...(fields.detail !== undefined ? { detail: fields.detail } : {}),
   };
 }

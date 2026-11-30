@@ -327,6 +327,8 @@ describe("AgentOptions.lspManager", () => {
         "lsp_hover",
         "lsp_diagnostics",
         "suggest_follow_ups",
+        "wait_inbox",
+        "todo_write",
       ]),
     );
   });

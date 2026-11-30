@@ -139,6 +139,57 @@ export interface ErrorEvent extends TraceBase {
   /** The iteration that errored (or -1 for errors before the loop). */
   iteration: number;
   message: string;
+  /**
+   * `"hint"` = recoverable loop guidance (empty reply retry, near-budget).
+   * `"failure"` = real failure. Omitted → treat as `"failure"` (old emitters).
+   */
+  severity?: "hint" | "failure";
+}
+
+/** Emitted after each CostTracker.addUsage (and on hard exceed). */
+export interface CostSnapshotEvent extends TraceBase {
+  kind: "cost_snapshot";
+  spentUsd: number;
+  ceilingUsd?: number;
+  warnAtUsd?: number;
+  level: "info" | "warn" | "exceeded";
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+}
+
+/** Emitted after budget or summary compaction. */
+export interface ContextCompactEvent extends TraceBase {
+  kind: "context_compact";
+  strategy: "budget" | "summary";
+  beforeTokens: number;
+  afterTokens: number;
+  droppedCount: number;
+}
+
+/** Emitted after post-turn verifier cascade (§12.4). */
+export interface VerifierFiredEvent extends TraceBase {
+  kind: "verifier_fired";
+  combinedKind: "pass" | "partial" | "fail" | "disputed";
+  sources: ReadonlyArray<"rule" | "llm" | "cross" | "human">;
+  escalated: boolean;
+}
+
+/** Emitted at orchestration boundaries (sub-agent / team stages). */
+export interface OrchestrationEvent extends TraceBase {
+  kind: "orchestration";
+  phase:
+    | "subagent_spawn"
+    | "subagent_settle"
+    | "team_start"
+    | "team_agent_start"
+    | "team_agent_finish"
+    | "team_finish";
+  detail?: string;
+  jobId?: string;
+  agentId?: string;
+  teamName?: string;
+  status?: string;
 }
 
 /** The full event union. */
@@ -148,7 +199,11 @@ export type TraceEvent =
   | ToolCallEvent
   | ToolResultEvent
   | AgentEndEvent
-  | ErrorEvent;
+  | ErrorEvent
+  | CostSnapshotEvent
+  | ContextCompactEvent
+  | VerifierFiredEvent
+  | OrchestrationEvent;
 
 /**
  * A consumer of trace events. The agent calls

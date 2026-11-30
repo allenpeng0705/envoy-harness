@@ -14,6 +14,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  FanOutRegistry,
   InMemorySession,
   newSessionId,
   ToolExecutor,
@@ -25,6 +26,9 @@ import {
   type Tool,
   type ToolExecutorContext,
 } from "../src/index.js";
+import {
+  estimateSubagentChildren,
+} from "../src/agent/tool-executor.js";
 import { z } from "zod";
 
 /** A minimal but complete session (the executor reads collaboration mode). */
@@ -90,7 +94,6 @@ function makeExecutor(options: {
     abortSignal: new AbortController().signal,
     maxSubagents: options.maxSubagents ?? 8,
     meshSubmitter: noopSubmitter(),
-    mcpClients: undefined,
     emit: () => {},
     noteToolCall: () => {},
     ...(options.maxParallel !== undefined
@@ -238,6 +241,174 @@ describe("parallel tool fan-out commits in model order", () => {
     expect(resultOrder(session).every((r) => r.includes("maxSubagents"))).toBe(true);
   });
 
+  it("counts FanOutSpec expansion toward the per-turn maxSubagents cap", async () => {
+    const session = makeSession();
+    let taskRuns = 0;
+    const fanOut = new FanOutRegistry();
+    fanOut.register({ capabilityTag: "research", count: 5 });
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "task",
+      description: "task",
+      parameters: z.object({}).passthrough(),
+      isConcurrencySafe: () => true,
+      execute: async () => {
+        taskRuns += 1;
+        return { content: "task-ran" };
+      },
+    } as Tool);
+    const executor = new ToolExecutor({
+      hooks: { fire: async () => ({ kind: "continue" }) as never },
+      tools: registry,
+      session,
+      cwd: process.cwd(),
+      getSandboxPolicy: () => ({
+        mode: "read-only",
+        approval: "on-request",
+        backend: "none",
+        writableRoots: [],
+        networkAccess: false,
+        slashTmpWritable: false,
+      }),
+      getSandboxExecutor: () => undefined,
+      getAskHandler: () => undefined,
+      getApproval: () => "on-request",
+      abortSignal: new AbortController().signal,
+      maxSubagents: 8,
+      meshSubmitter: noopSubmitter(),
+      fanOutRegistry: fanOut,
+      emit: () => {},
+      noteToolCall: () => {},
+    });
+
+    await executor.executeMany(
+      [
+        {
+          type: "tool_call",
+          id: "1",
+          name: "task",
+          args: {
+            objective: "a",
+            capability_tag: "research",
+            cost_ceiling_usd: 1,
+            deadline_ms: 1000,
+          },
+        },
+        {
+          type: "tool_call",
+          id: "2",
+          name: "task",
+          args: {
+            objective: "b",
+            capability_tag: "research",
+            cost_ceiling_usd: 1,
+            deadline_ms: 1000,
+          },
+        },
+      ],
+      1,
+    );
+
+    expect(estimateSubagentChildren(
+      {
+        type: "tool_call",
+        id: "x",
+        name: "task",
+        args: { capability_tag: "research" },
+      },
+      fanOut,
+    )).toBe(5);
+    expect(taskRuns).toBe(0);
+    expect(
+      resultOrder(session).every((r) => r.includes("10 sub-agents requested")),
+    ).toBe(true);
+  });
+
+  it("counts tasks[] and workflow toward the per-turn maxSubagents cap", async () => {
+    const session = makeSession();
+    let taskRuns = 0;
+    let workflowRuns = 0;
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "task",
+      description: "task",
+      parameters: z.object({}).passthrough(),
+      isConcurrencySafe: () => true,
+      execute: async () => {
+        taskRuns += 1;
+        return { content: "task-ran" };
+      },
+    } as Tool);
+    registry.register({
+      name: "workflow",
+      description: "workflow",
+      parameters: z.object({}).passthrough(),
+      isConcurrencySafe: () => true,
+      execute: async () => {
+        workflowRuns += 1;
+        return { content: "workflow-ran" };
+      },
+    } as Tool);
+    const executor = new ToolExecutor({
+      hooks: { fire: async () => ({ kind: "continue" }) as never },
+      tools: registry,
+      session,
+      cwd: process.cwd(),
+      getSandboxPolicy: () => ({
+        mode: "read-only",
+        approval: "on-request",
+        backend: "none",
+        writableRoots: [],
+        networkAccess: false,
+        slashTmpWritable: false,
+      }),
+      getSandboxExecutor: () => undefined,
+      getAskHandler: () => undefined,
+      getApproval: () => "on-request",
+      abortSignal: new AbortController().signal,
+      maxSubagents: 3,
+      meshSubmitter: noopSubmitter(),
+      emit: () => {},
+      noteToolCall: () => {},
+    });
+
+    await executor.executeMany(
+      [
+        {
+          type: "tool_call",
+          id: "1",
+          name: "task",
+          args: {
+            tasks: [
+              { objective: "a" },
+              { objective: "b" },
+            ],
+          },
+        },
+        {
+          type: "tool_call",
+          id: "2",
+          name: "workflow",
+          args: {
+            mode: "parallel",
+            tasks: [
+              { objective: "c" },
+              { objective: "d" },
+            ],
+          },
+        },
+      ],
+      1,
+    );
+
+    expect(taskRuns).toBe(0);
+    expect(workflowRuns).toBe(0);
+    expect(resultOrder(session)).toHaveLength(2);
+    expect(
+      resultOrder(session).every((r) => r.includes("4 sub-agents requested")),
+    ).toBe(true);
+  });
+
   it("keeps non-task batches serial and unaffected", async () => {
     const session = makeSession();
     const order: string[] = [];
@@ -270,7 +441,6 @@ describe("parallel tool fan-out commits in model order", () => {
       abortSignal: new AbortController().signal,
       maxSubagents: 8,
       meshSubmitter: noopSubmitter(),
-      mcpClients: undefined,
       emit: () => {},
       noteToolCall: () => {},
     });
@@ -340,7 +510,6 @@ describe("parallel tool fan-out commits in model order", () => {
       abortSignal: new AbortController().signal,
       maxSubagents: 8,
       meshSubmitter: noopSubmitter(),
-      mcpClients: undefined,
       emit: () => {},
       noteToolCall: () => {},
       getMaxParallelToolCalls: () => 8,
@@ -413,7 +582,6 @@ describe("parallel tool fan-out commits in model order", () => {
       abortSignal: new AbortController().signal,
       maxSubagents: 8,
       meshSubmitter: noopSubmitter(),
-      mcpClients: undefined,
       emit: () => {},
       noteToolCall: () => {},
       getMaxParallelToolCalls: () => 8,
@@ -496,7 +664,6 @@ describe("parallel tool fan-out commits in model order", () => {
       abortSignal: new AbortController().signal,
       maxSubagents: 8,
       meshSubmitter: noopSubmitter(),
-      mcpClients: undefined,
       emit: () => {},
       noteToolCall: () => {},
       getMaxParallelToolCalls: () => 8,
@@ -564,7 +731,6 @@ describe("parallel tool fan-out commits in model order", () => {
       abortSignal: new AbortController().signal,
       maxSubagents: 1,
       meshSubmitter: noopSubmitter(),
-      mcpClients: undefined,
       emit: () => {},
       noteToolCall: () => {},
     });
@@ -684,7 +850,6 @@ describe("parallel tool fan-out commits in model order", () => {
       abortSignal: new AbortController().signal,
       maxSubagents: 8,
       meshSubmitter: noopSubmitter(),
-      mcpClients: undefined,
       emit: () => {},
       noteToolCall: () => {},
       getMaxParallelToolCalls: () => 8,

@@ -46,14 +46,29 @@ export {
   buildIndexFragment,
   buildMemoryFragment,
   buildMemoryIndex,
+  citationKey,
+  collectRecentCitations,
   consolidateMemories,
   estimateMemoryTokens,
+  extractMemoriesWithModel,
   hashMemoryBody,
+  jaccardSimilarity,
+  materializeCitation,
+  maybeConsolidateSessionMemories,
+  memoryBodyTokens,
   parseCitation,
+  parseMemoryCandidates,
   parseMemoryFile,
   renderCitation,
+  resolveCitedMemories,
   serializeMemoryFile,
   slugify,
+  writeMemoryHandbook,
+  MemoryStoreBusyError,
+  acquireMemoryWriteLease,
+  resetMemoryWriteLeaseProvider,
+  setMemoryWriteLeaseProvider,
+  withMemoryWriteLease,
   type ConsolidateOptions,
   type ConsolidateResult,
   type LocalMemoryStoreOptions,
@@ -61,7 +76,29 @@ export {
   type MemoryCitation,
   type MemoryMeta,
   type MemoryStore,
+  type MemoryWriteLease,
+  type MemoryWriteLeaseProvider,
+  type ResolveCitedMemoriesOptions,
+  type ResolveCitedMemoriesResult,
 } from "./memories/index.js";
+
+export {
+  DEFAULT_COMPACTION_QUALITY_FLOOR,
+  distinctiveTokens,
+  formatCompactionRecordDetail,
+  formatDroppedOutline,
+  scoreCompactionSummary,
+  type CompactionRecord,
+  type CompactionScore,
+} from "./agent/compact-quality.js";
+
+export {
+  ROLLING_SUMMARY_KEY,
+  ROLLING_SUMMARY_MARKER,
+  compactMessagesBudgetWithSummary,
+  isRollingSummaryMessage,
+  rollingSummaryKey,
+} from "./agent/compact.js";
 
 // Phase A / Item 6 — the plan subsystem.
 // Chunk 6.1: state + injection. Chunk 6.2: /plan REPL
@@ -404,6 +441,7 @@ export {
   isJsonRpcNotification,
   isJsonRpcRequest,
   isJsonRpcResponse,
+  messagesToUiTranscript,
   TeamJobRegistry,
   chainSubtasksToTeamJobs,
   hostLabel,
@@ -488,3 +526,8 @@ export {
   type WirePeerClusterOptions,
   type WirePeerClusterResult,
 } from "./peers/wire-cluster.js";
+export {
+  resolveVerdictHonestyPreset,
+  type VerdictHonestyPreset,
+  type VerdictHonestyResolved,
+} from "./peers/verdict-honesty.js";

@@ -134,9 +134,12 @@ describe("agent_start event", () => {
     if (start?.kind !== "agent_start") return;
     expect(start.sessionId).toBeTruthy();
     expect(start.cwd).toBe("/");
-    // `suggest_follow_ups` is registered by default in the Agent
-    // constructor (follow-up hints for the chat UI).
-    expect(start.tools).toEqual(["suggest_follow_ups"]);
+    // Default Agent tools: follow-up hints, inbox wait, and todo write.
+    expect(start.tools).toEqual([
+      "suggest_follow_ups",
+      "wait_inbox",
+      "todo_write",
+    ]);
   });
 
   it("includes the registered tool names in `tools`", async () => {
@@ -162,7 +165,12 @@ describe("agent_start event", () => {
     const events = parseTrace(stream);
     const start = events.find((e) => e.kind === "agent_start");
     if (start?.kind !== "agent_start") return;
-    expect(start.tools).toEqual(["echo", "suggest_follow_ups"]);
+    expect(start.tools).toEqual([
+      "echo",
+      "suggest_follow_ups",
+      "wait_inbox",
+      "todo_write",
+    ]);
   });
 });
 

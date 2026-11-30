@@ -31,4 +31,25 @@ describe("VerifySessionBudget", () => {
     const d = budget.tryReserve();
     expect(d.allowed).toBe(false);
   });
+
+  it("tryReserve claims a slot atomically (consume is a no-op)", () => {
+    const budget = new VerifySessionBudget({
+      maxVerificationsPerSession: 1,
+    });
+    expect(budget.tryReserve().allowed).toBe(true);
+    budget.consume();
+    budget.consume();
+    expect(budget.getUsed()).toBe(1);
+    expect(budget.tryReserve().allowed).toBe(false);
+  });
+
+  it("release returns a claimed slot", () => {
+    const budget = new VerifySessionBudget({
+      maxVerificationsPerSession: 1,
+    });
+    expect(budget.tryReserve().allowed).toBe(true);
+    budget.release();
+    expect(budget.getUsed()).toBe(0);
+    expect(budget.tryReserve().allowed).toBe(true);
+  });
 });

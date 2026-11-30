@@ -28,8 +28,8 @@
  * fragment lists.
  *
  * **Stability:** the fragment's `render()` output is
- * stable + parseable (each line is `- [<name>] <title>`)
- * so the model can read it + humans can copy it.
+ * stable + parseable (each line is `- [memory:<name>] <title>`)
+ * so the model can cite it + humans can copy it.
  */
 
 import {
@@ -37,6 +37,7 @@ import {
   type ContextualUserFragment,
 } from "../context/fragment.js";
 import { estimateMessageTokens } from "../context/budget.js";
+import { renderCitation } from "./citations.js";
 import type { Memory, MemoryMeta, MemoryStore } from "./store.js";
 
 // ---------------------------------------------------------------------------
@@ -74,12 +75,13 @@ export function buildIndexFragment(
   // already sorted; this is defensive).
   const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name));
   const lines: string[] = [
-    "Available memories (read with `read_file memories/<name>.md`):",
+    "Available memories (cite as [memory:<name>]; read with `read_file memories/<name>.md`):",
     "",
   ];
   for (const m of sorted) {
+    const cite = renderCitation({ name: m.name });
     const tags = m.tags.length > 0 ? ` [${m.tags.join(", ")}]` : "";
-    lines.push(`- [${m.name}]${tags} ${m.title}`);
+    lines.push(`- ${cite}${tags} ${m.title}`);
   }
   const text = lines.join("\n");
   return createBoundedFragment({

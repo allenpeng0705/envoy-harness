@@ -103,8 +103,8 @@ export async function runVerifierRules(
  *    partial — that loses the `needsHuman` flag).
  * 5. Mixed `pass` / `partial` → `partial` (verifier disagreement).
  *
- * **No LLM source in v0.** Phase 2 adds the 4-source cascade
- * (per design §12.4): rules first, then LLM, then human/cross.
+ * **Cascade:** callers that need LLM / human / cross escalation
+ * should use `runVerifierCascade` (§12.4), not this alone.
  */
 export function combineVerdicts(verdicts: ReadonlyArray<Verdict>): Verdict {
   if (verdicts.some((v) => v.kind === "fail")) {

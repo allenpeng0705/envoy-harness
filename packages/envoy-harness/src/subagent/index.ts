@@ -85,7 +85,10 @@ export {
 export {
   FanOutRegistry,
   aggregateFanOutResults,
+  resolveFanOutInputs,
+  estimateFanOutChildren,
   type FanOutSpec,
+  type FanOutCount,
 } from "./fan-out.js";
 
 export {

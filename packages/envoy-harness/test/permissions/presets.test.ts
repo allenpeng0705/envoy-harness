@@ -92,6 +92,7 @@ describe("permission presets", () => {
     expect(resolved.autoRun).toBe("always-confirm");
     expect(resolved.permissionPreset).toBe("safe");
     expect(resolved.sandboxPolicy.mode).toBe("read-only");
+    expect(resolved.sandboxPolicy.backend).toBe("auto");
   });
 
   it("explicit layer fields override preset axes", () => {

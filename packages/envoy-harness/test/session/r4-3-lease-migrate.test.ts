@@ -137,6 +137,10 @@ describe("migrateSessionFile v1→v2", () => {
     expect(next.migratedFrom).toEqual({ formatVersion: 1 });
     expect(lines[1]).toBe(JSON.stringify(msg));
 
+    // Adjacent: v2 can still step to v3 (current writer).
+    const step2 = await migrateSessionFile(filePath, { backup: false });
+    expect(step2.fromVersion).toBe(2);
+    expect(step2.toVersion).toBe(3);
     await expect(migrateSessionFile(filePath)).rejects.toThrow(/already format/);
   });
 

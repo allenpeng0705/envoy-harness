@@ -44,6 +44,7 @@
  */
 
 import { promises as fs } from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import {
@@ -58,11 +59,6 @@ import {
 /** Separator between assembled docs. Visible to the model. */
 const SEPARATOR = "\n\n--- project-doc ---\n\n";
 
-/**
- * Origin tag for a doc that came from the user's `~/.config/envoy/`.
- * Not yet implemented (this module handles project + override only);
- * the user-level layer is added in a later chunk.
- */
 type DocOrigin = "user" | "project" | "override";
 
 /** Options for `discoverAgentsMd`. */
@@ -86,11 +82,35 @@ export interface DiscoveryOptions {
    */
   maxBytes?: number;
   /**
-   * Override the user-level docs (caller passes a list already
-   * loaded; defaults to empty). Future chunk: this is where the
-   * `~/.config/envoy/AGENTS.md` integration will plug in.
+   * User-level docs (caller loads via {@link loadUserAgentsMdDocs}).
+   * Default empty — discovery stays hermetic for tests.
    */
   userDocs?: ReadonlyArray<DiscoveredAgentsDoc>;
+}
+
+/**
+ * Resolve the user-level AGENTS.md path (`XDG_CONFIG_HOME/envoy` or
+ * `~/.config/envoy`).
+ */
+export function defaultUserAgentsMdPath(
+  env: NodeJS.ProcessEnv = process.env,
+  homedir: () => string = os.homedir,
+): string {
+  const xdg = env["XDG_CONFIG_HOME"];
+  const base =
+    xdg !== undefined && xdg.length > 0
+      ? xdg
+      : path.join(homedir(), ".config");
+  return path.join(base, "envoy", AGENTS_MD_FILENAME);
+}
+
+/** Load user-level AGENTS.md when the file exists (else empty). */
+export async function loadUserAgentsMdDocs(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<ReadonlyArray<DiscoveredAgentsDoc>> {
+  const p = defaultUserAgentsMdPath(env);
+  const doc = await tryReadDoc(p, "user", DEFAULT_PROJECT_DOC_MAX_BYTES);
+  return doc === null ? [] : [doc];
 }
 
 /**

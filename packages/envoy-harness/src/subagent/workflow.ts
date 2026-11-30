@@ -78,34 +78,61 @@ export async function parallel(
   let workLeft = options.workBudget;
   let tokensLeft = options.tokenBudget;
   let budgetExhausted = false;
-  const results: SubagentResult[] = [];
-  // Admit sequentially against budgets, then run admitted set concurrently.
-  const admitted: Array<{ task: WorkflowTask; index: number }> = [];
-  for (let i = 0; i < tasks.length; i++) {
-    if (workLeft !== undefined && workLeft <= 0) {
-      budgetExhausted = true;
-      break;
-    }
-    if (tokensLeft !== undefined && tokensLeft <= 0) {
-      budgetExhausted = true;
-      break;
-    }
+  const slots: Array<SubagentResult | undefined> = new Array(tasks.length);
+  const inFlight = new Set<Promise<void>>();
+  let next = 0;
+  // tokenBudget is observed after settle — admit one-at-a-time so a
+  // parallel wave cannot overshoot before any usage is known. Without
+  // a token budget, run the full admitted set concurrently.
+  const concurrency =
+    options.tokenBudget !== undefined ? 1 : Math.max(1, tasks.length);
+
+  const start = (index: number): void => {
+    const task = tasks[index]!;
     if (workLeft !== undefined) workLeft -= 1;
-    admitted.push({ task: tasks[i]!, index: i });
-  }
-  const settled = await Promise.all(
-    admitted.map(async ({ task, index }) => {
+    const p = (async () => {
       const result = await submitter.submit(task, signal);
+      slots[index] = result;
       if (tokensLeft !== undefined) {
         tokensLeft -= usageTokens(result);
         if (tokensLeft <= 0) budgetExhausted = true;
       }
       options.onTaskComplete?.(result, index, task);
-      return { index, result };
-    }),
-  );
-  settled.sort((a, b) => a.index - b.index);
-  for (const s of settled) results.push(s.result);
+    })().finally(() => {
+      inFlight.delete(p);
+    });
+    inFlight.add(p);
+  };
+
+  while (next < tasks.length || inFlight.size > 0) {
+    while (
+      next < tasks.length &&
+      inFlight.size < concurrency &&
+      !signal.aborted &&
+      (workLeft === undefined || workLeft > 0) &&
+      (tokensLeft === undefined || tokensLeft > 0)
+    ) {
+      start(next);
+      next += 1;
+    }
+    if (
+      next < tasks.length &&
+      inFlight.size === 0 &&
+      ((workLeft !== undefined && workLeft <= 0) ||
+        (tokensLeft !== undefined && tokensLeft <= 0) ||
+        signal.aborted)
+    ) {
+      budgetExhausted =
+        budgetExhausted ||
+        (workLeft !== undefined && workLeft <= 0) ||
+        (tokensLeft !== undefined && tokensLeft <= 0);
+      break;
+    }
+    if (inFlight.size === 0) break;
+    await Promise.race(inFlight);
+  }
+
+  const results = slots.filter((r): r is SubagentResult => r !== undefined);
   return {
     results,
     aggregated: aggregateFanOutResults(results),
@@ -137,6 +164,14 @@ export async function pipeline(
 }> {
   if (steps.length === 0) {
     throw new Error("workflow.pipeline: steps must be non-empty");
+  }
+  if (
+    options.maxSubagents !== undefined &&
+    steps.length > options.maxSubagents
+  ) {
+    throw new Error(
+      `workflow.pipeline: ${steps.length} steps exceed maxSubagents=${options.maxSubagents}`,
+    );
   }
   const signal = options.signal ?? new AbortController().signal;
   const results: SubagentResult[] = [];

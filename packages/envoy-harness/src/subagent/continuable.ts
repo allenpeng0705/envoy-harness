@@ -77,6 +77,12 @@ export interface SubmitContinuableOptions {
    * `close()` / `interrupt()` / deadline.
    */
   autoSettleAfterIdle?: boolean;
+  /**
+   * Parent session id for ownership checks on steerable controls
+   * (`send_message` / `interrupt_agent`). Optional for hosts that do
+   * not share a submitter across sessions.
+   */
+  ownerSessionId?: string;
 }
 
 /**
@@ -291,6 +297,9 @@ export class ContinuableSubagentRegistry {
       startedAt: new Date().toISOString(),
       status: "running",
       generation,
+      ...(options.ownerSessionId !== undefined
+        ? { ownerSessionId: options.ownerSessionId }
+        : {}),
     };
     this.opts.records.push(record);
 
@@ -616,6 +625,17 @@ export class ContinuableSubagentRegistry {
         cleanup();
         origResolve(result);
       };
+      // Re-check in case settle raced with waiter registration
+      // (peer continuable already does this).
+      if (running.settled && running.result !== undefined) {
+        const idx = running.settleWaiters.indexOf(waiter);
+        if (idx >= 0) running.settleWaiters.splice(idx, 1);
+        if (!finished) {
+          finished = true;
+          cleanup();
+          resolve(running.result);
+        }
+      }
     });
   }
 }

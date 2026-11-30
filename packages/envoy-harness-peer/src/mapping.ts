@@ -65,10 +65,17 @@ export function signedResultToSubagentResult(
     });
   }
   const resolvedVerdict = verdict ?? synthesizeVerdict(result);
+  const status: SubagentResult["status"] =
+    resolvedVerdict.kind === "fail"
+      ? "failed"
+      : resolvedVerdict.kind === "partial" ||
+          resolvedVerdict.kind === "disputed"
+        ? "partial"
+        : "completed";
   return {
-    // Mirror LocalMeshSubmitter: a failed result (empty content → fail
-    // verdict) reports `status: "failed"`, not a completed run.
-    status: resolvedVerdict.kind === "fail" ? "failed" : "completed",
+    // Mirror LocalMeshSubmitter: fail → failed; partial/disputed →
+    // partial; only clear pass maps to completed.
+    status,
     content,
     workerPeerId: result.peerId,
     workerRuntime: result.runtime,

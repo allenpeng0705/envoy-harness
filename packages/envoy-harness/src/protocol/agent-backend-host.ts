@@ -398,11 +398,17 @@ export async function acquirePersistedSession(
  * durable. Failures are swallowed: the caller is already tearing the
  * session down and has no meaningful recovery.
  */
+/**
+ * Stop a live session. Returns a promise that resolves once the
+ * exclusive write lease is released (callers that need to re-open the
+ * same file — `loadSession` replace — must await it). Consolidation /
+ * spill purge continue in the background after the lease drops.
+ */
 export function retireLiveSession(
   doomed: LiveSession | undefined,
   reason: string,
-): void {
-  if (doomed === undefined) return;
+): Promise<void> {
+  if (doomed === undefined) return Promise.resolve();
   doomed.abort?.abort();
   doomed.permissionWait?.resolve("deny");
   cancelPendingUserQuestions(doomed);
@@ -427,9 +433,45 @@ export function retireLiveSession(
   }
   // `createAgent` is host-supplied and tests pass minimal doubles, so
   // probe rather than assume the full `Agent` surface.
-  if (typeof doomed.agent.getSession !== "function") return;
-  const session = doomed.agent.getSession();
-  if (session.close !== undefined) {
-    void session.close().catch(() => undefined);
+  if (typeof doomed.agent.getSession !== "function") {
+    return Promise.resolve();
   }
+  // Release the exclusive write lease FIRST so eviction/replace cannot
+  // leave a lock on disk while slower session-end work (dynamic import,
+  // consolidate, spill purge) is still running. Messages stay in memory
+  // on the Agent for consolidate after close.
+  const leaseReleased = (async () => {
+    try {
+      const session = doomed.agent.getSession();
+      if (session.close !== undefined) {
+        await session.close();
+      }
+    } catch {
+      // ignore
+    }
+  })();
+  void leaseReleased.then(async () => {
+    try {
+      const { maybeConsolidateSessionMemories } = await import(
+        "../memories/session-end.js"
+      );
+      await maybeConsolidateSessionMemories(doomed.agent as never);
+    } catch {
+      // ignore
+    }
+    try {
+      const spill = (
+        doomed.agent as {
+          spillStore?: { purgeOwner: (id: string) => Promise<unknown> };
+        }
+      ).spillStore;
+      if (spill !== undefined) {
+        const sid = doomed.agent.getSession().id;
+        await spill.purgeOwner(sid);
+      }
+    } catch {
+      // ignore
+    }
+  });
+  return leaseReleased;
 }

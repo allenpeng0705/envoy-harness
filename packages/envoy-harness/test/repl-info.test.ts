@@ -298,11 +298,13 @@ describe("/hooks", () => {
     });
     expect(out.data).toContain("PreToolUse");
     expect(out.data).toContain("PostToolUse");
-    expect(out.data).toContain("2 handlers");
+    // REPL always installs a PreToolUse ask hook; plus the two
+    // handlers registered above → 3 PreToolUse, 1 PostToolUse.
+    expect(out.data).toContain("3 handlers");
     expect(out.data).toContain("1 handler");
   });
 
-  it("prints 'no hooks' when the registry is empty", async () => {
+  it("lists the default PreToolUse ask hook when no host hooks are set", async () => {
     const model = scriptedModel([{ content: [textBlock("ok")] }]);
     const out = new StringWritable();
     const err = new StringWritable();
@@ -313,7 +315,9 @@ describe("/hooks", () => {
       stdout: out,
       stderr: err,
     });
-    expect(out.data).toContain("no hooks registered");
+    // REPL wires a headless PreToolUse ask hook by default.
+    expect(out.data).toContain("PreToolUse");
+    expect(out.data).toContain("1 handler");
   });
 });
 
@@ -342,7 +346,7 @@ describe("/mcp", () => {
 // ---------------------------------------------------------------------------
 
 describe("/profile", () => {
-  it("prints 'no profile loader' when none is configured", async () => {
+  it("prints 'no profiles in config' when the default loader is empty", async () => {
     const model = scriptedModel([{ content: [textBlock("ok")] }]);
     const out = new StringWritable();
     const err = new StringWritable();
@@ -353,7 +357,9 @@ describe("/profile", () => {
       stdout: out,
       stderr: err,
     });
-    expect(out.data).toContain("no profile loader");
+    // REPL always installs a config-backed profileLoader; an empty
+    // config reports "no profiles in config".
+    expect(out.data).toContain("no profiles in config");
   });
 
   it("lists the profile names when a loader is configured", async () => {

@@ -139,4 +139,46 @@ describe("R4.17 workflow.pipeline", () => {
     expect(out.results).toHaveLength(1);
     expect(out.final.status).toBe("failed");
   });
+
+  it("refuses when steps exceed maxSubagents", async () => {
+    const submitter = scriptedSubmitter(() => okResult("x"));
+    await expect(
+      pipeline(
+        submitter,
+        [
+          { ...base, objective: "a" },
+          { ...base, objective: "b" },
+        ],
+        { maxSubagents: 1 },
+      ),
+    ).rejects.toThrow(/maxSubagents/);
+  });
+});
+
+describe("R4.17 workflow.parallel tokenBudget", () => {
+  it("admits one-at-a-time so usage cannot overshoot before observation", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const submitter = scriptedSubmitter(async (input) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 20));
+      inFlight--;
+      return okResult(`done:${input.objective}`, {
+        usage: { inputTokens: 80, outputTokens: 20 },
+      } as never);
+    });
+    const out = await parallel(
+      submitter,
+      [
+        { ...base, objective: "a" },
+        { ...base, objective: "b" },
+        { ...base, objective: "c" },
+      ],
+      { tokenBudget: 150 },
+    );
+    expect(maxInFlight).toBe(1);
+    expect(out.results.length).toBeLessThanOrEqual(2);
+    expect(out.budgetExhausted).toBe(true);
+  });
 });

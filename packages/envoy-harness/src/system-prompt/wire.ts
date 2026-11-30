@@ -63,6 +63,8 @@ export interface BuildAgentSystemPromptOptions {
   askForApproval?: AskForApproval;
   /** Extra AGENTS.md discovery fallbacks (default ENVOY.md, CLAUDE.md, CONTRIBUTING.md). */
   projectDocFallbackFilenames?: ReadonlyArray<string>;
+  /** Cap assembled project docs (bytes). Default from discoverAgentsMd. */
+  projectDocMaxBytes?: number;
 }
 
 /** Render the default envoy system prompt for a run. */
@@ -79,6 +81,9 @@ export async function buildAgentSystemPrompt(
     agentsMdSection(options.cwd, {
       ...(options.projectDocFallbackFilenames !== undefined
         ? { fallbackFilenames: options.projectDocFallbackFilenames }
+        : {}),
+      ...(options.projectDocMaxBytes !== undefined
+        ? { maxBytes: options.projectDocMaxBytes }
         : {}),
     }),
   );

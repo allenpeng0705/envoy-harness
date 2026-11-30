@@ -204,4 +204,37 @@ describe("R4.9b continuable peer tasks", () => {
     await new Promise((r) => setTimeout(r, 60));
     expect(registry.size()).toBe(0);
   });
+
+  it("consumes verify budget when post-execute verify throws", async () => {
+    let verifyCalls = 0;
+    const adapter = stubAdapter({
+      execute: async (input) =>
+        signedResult({
+          correlationId: input.correlationId,
+          content: [{ kind: "text", text: input.objective }],
+        }),
+      verify: async () => {
+        verifyCalls += 1;
+        throw new Error("verifier down");
+      },
+    });
+    const pair = createInProcessPeerPair(
+      createPeerServerHandler({
+        adapter,
+        identity: { peerId: "peer-1" },
+        verifyAfterExecute: true,
+        maxVerifyAfterExecute: 1,
+      }),
+    );
+    const submitter = new PeerMeshSubmitter({ client: pair.client });
+    const handle = submitter.submitContinuable(baseInput);
+    await new Promise((r) => setTimeout(r, 40));
+    await handle.send("second turn");
+    handle.close();
+    const result = await handle.waitSettle({ timeoutMs: 5_000 });
+    expect(result.status).toBe("completed");
+    // First turn reserved+consumed on throw; second turn must skip verify.
+    expect(verifyCalls).toBe(1);
+    pair.close();
+  });
 });

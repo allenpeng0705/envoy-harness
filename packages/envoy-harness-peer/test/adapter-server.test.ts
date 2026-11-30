@@ -194,4 +194,42 @@ describe("adapter-backed peer server (MAP-over-JSON-RPC)", () => {
     expect(verifyCalls).toBe(1);
     pair.close();
   });
+
+  it("consumes peer/verify budget when adapter.verify throws", async () => {
+    let verifyCalls = 0;
+    const adapter = stubAdapter({
+      execute: async (input) =>
+        signedResult({ correlationId: input.correlationId }),
+      verify: async () => {
+        verifyCalls += 1;
+        throw new Error("verifier down");
+      },
+    });
+    const pair = createInProcessPeerPair(
+      createPeerServerHandler({
+        adapter,
+        identity: { peerId: "peer-1" },
+        maxVerifyAfterExecute: 1,
+      }),
+    );
+    const executed = await pair.client.execute({
+      skillId: "research",
+      objective: "x",
+      inputArtifacts: [],
+      costCeilingUsd: 1,
+      deadlineMs: 10_000,
+      correlationId: "corr-verify-throw-1",
+      signal: new AbortController().signal,
+    });
+    await expect(
+      pair.client.verify({ result: executed, objective: "x" }),
+    ).rejects.toThrow(/verifier down/);
+    expect(verifyCalls).toBe(1);
+
+    await expect(
+      pair.client.verify({ result: executed, objective: "x" }),
+    ).rejects.toThrow(/verify budget exhausted/);
+    expect(verifyCalls).toBe(1);
+    pair.close();
+  });
 });

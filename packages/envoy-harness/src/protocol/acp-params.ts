@@ -931,7 +931,7 @@ export function parseSessionSetModeParams(params: unknown): {
 
 export function parseSessionMemoryParams(params: unknown): {
   sessionId: string;
-  op: "list" | "read" | "add";
+  op: "list" | "read" | "add" | "consolidate" | "pin" | "off";
   name?: string;
   body?: string;
 } {

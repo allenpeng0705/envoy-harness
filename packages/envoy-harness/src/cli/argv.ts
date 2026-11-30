@@ -10,6 +10,7 @@ import {
   parseConfigArgs,
   parseDoctorArgs,
   parseMcpArgs,
+  parseScoreboardArgs,
   parseTeamArgs,
   parseTuiArgs,
   parseWebArgs,
@@ -22,6 +23,7 @@ export {
   type McpParsedArgs,
   type ParsedArgs,
   type RunParsedArgs,
+  type ScoreboardShowParsedArgs,
   type SelfEvolveParsedArgs,
   type TeamParsedArgs,
   type TuiParsedArgs,
@@ -45,6 +47,9 @@ export function parseArgs(argv: ReadonlyArray<string>): ParsedArgs {
   }
   if (firstPositional === "doctor") {
     return parseDoctorArgs(normalized);
+  }
+  if (firstPositional === "scoreboard") {
+    return parseScoreboardArgs(normalized);
   }
   if (firstPositional === "config") {
     return parseConfigArgs(normalized);

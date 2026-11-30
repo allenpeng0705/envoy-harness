@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   FederatedScoreboard,
+  generateOwnerKeyPair,
   readAdoptions,
   readScoreboard,
   SelfEvolve,
@@ -38,6 +39,8 @@ import {
   type SelfEvolvePaths,
   type VerifierRule,
 } from "../src/index.js";
+
+const PEER_KEYS = generateOwnerKeyPair();
 
 let tmpDir: string;
 
@@ -74,8 +77,21 @@ async function makeEntry(
     createdAt: "2026-08-18T00:00:00.000Z",
   };
   const merged = { ...base, ...overrides };
-  const sig = await signEntry(merged);
+  const sig = await signEntry(merged, {
+    privateKeyPem: PEER_KEYS.privateKeyPem,
+  });
   return { ...merged, ownerSignature: sig };
+}
+
+function peerBoard(
+  peerId: string,
+  entries: ScoreboardEntry[],
+): PeerScoreboard {
+  return {
+    peerId,
+    entries,
+    publicKeyPem: PEER_KEYS.publicKeyPem,
+  };
 }
 
 const SAMPLE_RULES: VerifierRule[] = [
@@ -250,7 +266,7 @@ describe("FederatedScoreboard.adopt", () => {
 
     const e1 = await makeEntry({ version: 1, hypothesis: "first" });
     const e2 = await makeEntry({ version: 2, hypothesis: "second" });
-    const peer: PeerScoreboard = { peerId: "p1", entries: [e1, e2] };
+    const peer = peerBoard("p1", [e1, e2]);
 
     let callCount = 0;
     const runner: BenchmarkRunner = {
@@ -284,7 +300,7 @@ describe("FederatedScoreboard.adopt", () => {
     expect(callCount).toBe(0);
     expect(adoptResult.adopted).toHaveLength(0);
     expect(adoptResult.rejected).toHaveLength(2);
-    expect(adoptResult.rejected[0]?.reason).toMatch(/no rule bodies/);
+    expect(adoptResult.rejected[0]?.reason).toMatch(/no ruleNames/);
   });
 
   it("records the rejection in the adoptions audit file", async () => {
@@ -296,7 +312,7 @@ describe("FederatedScoreboard.adopt", () => {
     await writeBenchmark(paths.benchmark, bench);
 
     const e1 = await makeEntry({ version: 1, hypothesis: "improving" });
-    const peer: PeerScoreboard = { peerId: "p1", entries: [e1] };
+    const peer = peerBoard("p1", [e1]);
 
     const runner: BenchmarkRunner = {
       async run() {

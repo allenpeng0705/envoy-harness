@@ -18,6 +18,10 @@ export function isEphemeralUserContextText(text: string): boolean {
   if (trimmed.startsWith("[system] Sub-agent settled:")) return true;
   if (trimmed.startsWith("[system] Job settled:")) return true;
   if (trimmed.startsWith("[system] Background subagent ")) return true;
+  // Compaction summary block (user-role so it does not steal the system slot).
+  if (trimmed.startsWith("The following earlier context was summarized away:")) {
+    return true;
+  }
   // Text a lifecycle hook contributed via `add-context` is model-only
   // context, exactly like the skill catalog — it must not appear as a
   // human bubble in EH / Social / EnvoyGo.

@@ -23,7 +23,6 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
 import type { ContentBlock, Message } from "../../index.js";
-import { SUMMARIZE_SYSTEM } from "../../protocol/session-ops.js";
 import type { ReplCommand } from "./types.js";
 
 /**
@@ -56,8 +55,10 @@ type CompactArgs = {
   keep?: number;
   /** `--summarize`: LLM-summarize the dropped messages. */
   summarize?: boolean;
-  /** `--budget N`: token-budget strategy. */
+  /** `--budget N`: token-budget strategy (defaults to summarize). */
   budget?: number;
+  /** `--drop-only`: with `--budget`, skip summarization. */
+  dropOnly?: boolean;
   /** `--remote`: provider `remoteCompact` when the adapter supports it. */
   remote?: boolean;
 };
@@ -99,6 +100,10 @@ function parseCompactArgs(
       }
       case "--summarize": {
         result.summarize = true;
+        break;
+      }
+      case "--drop-only": {
+        result.dropOnly = true;
         break;
       }
       case "--budget": {
@@ -158,7 +163,8 @@ const compactCommand: ReplCommand = {
   description:
     "compact the session. Default: drop-oldest (keep last 20). " +
     "Flags: --keep N (custom keep count), --summarize (LLM-summarize the dropped part), " +
-    "--budget N (token-budget strategy), --remote (provider remoteCompact).",
+    "--budget N (token-budget + summarize; add --drop-only to truncate), " +
+    "--remote (provider remoteCompact).",
   async handler(args, ctx) {
     const { result: parsed, error } = parseCompactArgs(args);
     if (error !== undefined) {
@@ -191,7 +197,27 @@ const compactCommand: ReplCommand = {
     // when both are set (the budget is the strongest
     // contract).
     if (parsed.budget !== undefined) {
-      const r = ctx.agent.compactWithBudget(parsed.budget);
+      let r;
+      // Budget defaults to summarize (design: budget+summarize).
+      // Pass `--drop-only` to force silent truncation.
+      const useSummary = parsed.dropOnly !== true;
+      try {
+        if (useSummary) {
+          const { summarizeDroppedMessages } = await import(
+            "../../protocol/session-ops.js"
+          );
+          r = await ctx.agent.compactWithBudget(parsed.budget, (dropped) =>
+            summarizeDroppedMessages(ctx.agent, dropped),
+          );
+        } else {
+          r = await ctx.agent.compactWithBudget(parsed.budget);
+        }
+      } catch (err) {
+        ctx.stderr.write(
+          `error: compaction refused (${(err as Error).message})\n`,
+        );
+        return;
+      }
       // Durability barrier before the success message. The atomic swap
       // means a crash keeps the OLD transcript, so without this the user
       // is told "compacted" and then finds the full history back after a
@@ -199,8 +225,10 @@ const compactCommand: ReplCommand = {
       await ctx.agent.flushSession();
       const after = ctx.agent.getMessageCount();
       const note = r.overBudget
-        ? " (over budget — consider --summarize)"
-        : "";
+        ? " (over budget — escalate with --summarize keep)"
+        : useSummary
+          ? " (with summary)"
+          : " (drop-only)";
       ctx.stdout.write(
         `compacted (budget): ${before} → ${after} messages ` +
           `(${r.totalTokensAfter} tokens, dropped ${r.droppedCount})${note}\n`,
@@ -211,30 +239,12 @@ const compactCommand: ReplCommand = {
     if (parsed.summarize) {
       const keep = parsed.keep ?? DEFAULT_COMPACT_KEEP;
       try {
-        await ctx.agent.compactWithSummary(keep, async (dropped) => {
-          const text = dropped
-            .map((m) => `${m.role}: ${JSON.stringify(m.content)}`)
-            .join("\n");
-          // The instruction is shared with the ACP `compact` path. It used
-          // to be duplicated inline here, which meant the two compaction
-          // entry points could silently summarize with different
-          // priorities.
-          const result = await ctx.agent.getModel().complete({
-            messages: [
-              {
-                role: "system",
-                content: [{ type: "text", text: SUMMARIZE_SYSTEM }],
-              },
-              { role: "user", content: [{ type: "text", text }] },
-            ],
-            tools: [],
-          });
-          return result.content
-            .filter((b) => b.type === "text")
-            .map((b) => b.text)
-            .join("\n")
-            .trim();
-        });
+        const { summarizeDroppedMessages } = await import(
+          "../../protocol/session-ops.js"
+        );
+        await ctx.agent.compactWithSummary(keep, (dropped) =>
+          summarizeDroppedMessages(ctx.agent, dropped),
+        );
       } catch (err) {
         // Do NOT fall back to drop-oldest: dropping the oldest messages
         // with no summary is context loss, and the summariser failure is
@@ -259,7 +269,14 @@ const compactCommand: ReplCommand = {
     // (--budget, --summarize) add their own labels
     // because they're opt-in.
     const keep = parsed.keep ?? DEFAULT_COMPACT_KEEP;
-    ctx.agent.compact(keep);
+    try {
+      await ctx.agent.compact(keep);
+    } catch (err) {
+      ctx.stderr.write(
+        `error: compaction refused (${(err as Error).message})\n`,
+      );
+      return;
+    }
     await ctx.agent.flushSession();
     const after = ctx.agent.getMessageCount();
     ctx.stdout.write(

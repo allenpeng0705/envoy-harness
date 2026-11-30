@@ -82,7 +82,9 @@ describe("per-step snapshot", () => {
       tools: new ToolRegistry(),
       session: session(),
       cwd: process.cwd(),
-      maxIterations: 2,
+      // Headroom so the wrap-up-hint notice is not emitted on the
+      // single successful iteration.
+      maxIterations: 8,
       tracer: { emit: (event) => events.push(event.kind) },
     });
     await agent.run("go");

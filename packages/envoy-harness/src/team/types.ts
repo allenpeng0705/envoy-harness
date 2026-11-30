@@ -57,6 +57,15 @@ export interface AgentSpec {
    * the implementation — Package 1 stays free of it).
    */
   host?: string;
+  /**
+   * Light branching (not a full workflow engine):
+   * - `always` (default): run when dependencies are ready
+   * - `deps_succeeded`: skip unless every dependsOn ended with `end_turn`
+   * - `deps_failed`: run only when at least one dependsOn failed/aborted
+   *
+   * Skipped agents record `stopReason: "skipped"` and do not fail the team.
+   */
+  runWhen?: "always" | "deps_succeeded" | "deps_failed";
 }
 
 /** The schedule (when the team should run). v0

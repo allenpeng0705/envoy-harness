@@ -183,18 +183,26 @@ describe("task { run_in_background: true }", () => {
     await jobs.dispose();
   });
 
-  it("refuses to combine background with a fan-out capability tag", async () => {
+  it("expands background fan-out into N job ids", async () => {
     const jobs = createLocalJobRegistry();
     const fanOut = new FanOutRegistry();
     fanOut.register({ capabilityTag: "test", count: 3 });
-    const submitter = localSubmitter([{ content: [text("x")] }]);
+    const submitter = localSubmitter([
+      { content: [text("a")] },
+      { content: [text("b")] },
+      { content: [text("c")] },
+    ]);
     const tool = makeTaskTool({ submitter, jobs, fanOutRegistry: fanOut });
     const res = await tool.execute(
       { ...BASE_ARGS, run_in_background: true },
       makeCtx(),
     );
-    expect(res.isError).toBe(true);
-    expect(String(res.content)).toContain("fan-out");
+    expect(res.isError).not.toBe(true);
+    const parsed = JSON.parse(String(res.content)) as {
+      jobs: Array<{ job_id: string; agent_id: string; status: string }>;
+    };
+    expect(parsed.jobs).toHaveLength(3);
+    expect(new Set(parsed.jobs.map((j) => j.job_id)).size).toBe(3);
     await jobs.dispose();
   });
 });
@@ -503,6 +511,58 @@ describe("Agent registration of the background surface", () => {
 });
 
 describe("spawnBackgroundSubagent", () => {
+  it("maps sub-agent partial status to a failed job outcome", async () => {
+    const jobs = createLocalJobRegistry({ maxConcurrentJobsPerOwner: 4 });
+    const submitter = {
+      submitContinuable() {
+        return {
+          id: "child-partial",
+          sessionId: "child-partial",
+          send: async () => undefined,
+          interrupt: () => undefined,
+          close: () => undefined,
+          waitSettle: async () => ({
+            status: "partial" as const,
+            content: [{ type: "text" as const, text: "halfway" }],
+            workerPeerId: "local",
+            workerRuntime: "envoy-harness",
+            costUsd: 0,
+            durationMs: 1,
+            signature: "",
+            verdict: { kind: "partial" as const, reason: "incomplete", score: 0.4 },
+          }),
+          output: () => "halfway",
+          status: () => ({
+            sessionId: "child-partial",
+            capabilityTag: "t",
+            objective: "o",
+            startedAt: new Date().toISOString(),
+            status: "partial" as const,
+            ownerSessionId: "owner-1",
+          }),
+        };
+      },
+      getHandle() {
+        return undefined;
+      },
+      listSubagents: () => [],
+      async submit() {
+        throw new Error("unused");
+      },
+    };
+    const spawned = spawnBackgroundSubagent({
+      submitter: submitter as never,
+      jobs,
+      mode: "one-shot",
+      input: { ...BASE_INPUT },
+      owner: "owner-1",
+    });
+    const snap = await jobs.wait(spawned.jobId, 5_000, "owner-1");
+    expect(snap.status).toBe("failed");
+    expect(snap.detail).toMatch(/partial/);
+    await jobs.dispose();
+  });
+
   it("does not leak a child when the registry rejects the job", async () => {
     const jobs = createLocalJobRegistry({ maxConcurrentJobsPerOwner: 1 });
     const submitter = localSubmitter([

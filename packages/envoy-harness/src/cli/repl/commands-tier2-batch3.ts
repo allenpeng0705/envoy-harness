@@ -209,16 +209,15 @@ const copyCommand: ReplCommand = {
  * capability wastes it. The subcommand dispatcher
  * keeps the surface minimal.
  *
- * **Hermetic:** no LLM. The store reads + writes
- * files. `add` is the user-as-judge path; the LLM
- * path lives in `consolidateMemories` (called by
- * the host at session end, not from a slash
- * command).
+ * **Hermetic list/read/add:** store I/O only. `consolidate`
+ * uses the LLM via `consolidateMemories` (also runs at
+ * session end when enabled). `off` disables end consolidation.
  */
 const memoryCommand: ReplCommand = {
   name: "/memory",
   description:
-    "memory commands. Subcommands: list, read <name>, add <name> <body>.",
+    "memory commands. Subcommands: list, read <name>, add <name> <body>, " +
+    "consolidate, pin [id], off.",
   async handler(args, ctx) {
     if (!ctx.memoryStore) {
       ctx.stderr.write("no memory store configured\n");
@@ -273,9 +272,63 @@ const memoryCommand: ReplCommand = {
         }
         return;
       }
+      case "off": {
+        ctx.agent.consolidateMemoriesOnEnd = false;
+        ctx.stdout.write("memory consolidation disabled for this session\n");
+        return;
+      }
+      case "pin": {
+        try {
+          const id = args[1];
+          const r = await ctx.agent.promoteRetainedToMemory(
+            id !== undefined ? { id } : undefined,
+          );
+          if (r.promoted.length === 0) {
+            ctx.stdout.write("(no retained fragments to pin)\n");
+          } else {
+            ctx.stdout.write(`pinned: ${r.promoted.join(", ")}\n`);
+          }
+        } catch (err) {
+          ctx.stderr.write(
+            `error: ${err instanceof Error ? err.message : String(err)}\n`,
+          );
+        }
+        return;
+      }
+      case "consolidate": {
+        try {
+          const { consolidateMemories, extractMemoriesWithModel } =
+            await import("../../memories/index.js");
+          // Manual consolidate always runs (ignores end-once latch).
+          ctx.agent.memoriesConsolidated = false;
+          const r = await consolidateMemories(
+            ctx.memoryStore,
+            ctx.agent.getSession().messages,
+            {
+              extract: (msgs) =>
+                extractMemoriesWithModel(
+                  ctx.agent,
+                  msgs as import("../../tools/types.js").Message[],
+                ),
+            },
+          );
+          ctx.agent.memoriesConsolidated = true;
+          ctx.stdout.write(
+            `consolidated: added ${r.added.length}, ` +
+              `duplicates ${r.duplicates.length}, ` +
+              `rejected ${r.rejected.length}\n`,
+          );
+        } catch (err) {
+          ctx.stderr.write(
+            `error: ${err instanceof Error ? err.message : String(err)}\n`,
+          );
+        }
+        return;
+      }
       default:
         ctx.stderr.write(
-          `unknown /memory subcommand: ${sub} (try: list, read, add)\n`,
+          `unknown /memory subcommand: ${sub} ` +
+            `(try: list, read, add, pin, consolidate, off)\n`,
         );
     }
   },

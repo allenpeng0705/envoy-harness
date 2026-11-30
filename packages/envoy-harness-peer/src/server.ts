@@ -192,7 +192,6 @@ export function createPeerServerHandler(
                 result: executeResult,
                 objective: input.objective,
               });
-              verifyBudget?.consume();
               const response: PeerSubmitResponse = {
                 result: executeResult,
                 verdict: combinePeerVerdicts(verdicts),
@@ -211,6 +210,10 @@ export function createPeerServerHandler(
               });
               const response: PeerSubmitResponse = { result: executeResult };
               return response;
+            } finally {
+              // Match post-turn: reserved verifies count even on throw
+              // so failures cannot amplify unlimited LLM retries.
+              verifyBudget?.consume();
             }
           }
           case PEER_SUBMIT_CONTINUABLE_METHOD: {
@@ -250,11 +253,15 @@ export function createPeerServerHandler(
                 throw new Error(decision.skip.reason);
               }
             }
-            const verdicts = await adapter.verify(
-              unwrap<VerifyInput>(method, params),
-            );
-            verifyBudget?.consume();
-            return verdicts;
+            try {
+              return await adapter.verify(
+                unwrap<VerifyInput>(method, params),
+              );
+            } finally {
+              // Match peer/submit + post-turn: reserved verifies count
+              // even on throw so failures cannot amplify retries.
+              verifyBudget?.consume();
+            }
           }
           case PEER_MANIFEST_METHOD: {
             const input = (unwrap<Partial<BuildManifestInput>>(method, params ?? {}) ??

@@ -60,4 +60,19 @@ describe("signedResultToSubagentResult", () => {
       confidence: "high",
     });
   });
+
+  it("maps partial / disputed verdicts to status partial (not completed)", () => {
+    const partial = signedResultToSubagentResult(wire(), {
+      kind: "partial",
+      reason: "incomplete",
+      score: 0.4,
+    });
+    expect(partial.status).toBe("partial");
+    const disputed = signedResultToSubagentResult(wire(), {
+      kind: "disputed",
+      needsHuman: true,
+      signals: ["disagree"],
+    });
+    expect(disputed.status).toBe("partial");
+  });
 });

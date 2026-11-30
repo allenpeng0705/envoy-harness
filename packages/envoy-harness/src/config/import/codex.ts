@@ -119,7 +119,6 @@ const KNOWN_BUT_IGNORED_KEYS: ReadonlyMap<
   ["sandbox", { reason: "OS sandbox seam lands in Phase F (item 4)" }],
   ["memories", { reason: "memory store already lives in envoy-harness; loaded via the memory subsystem" }],
   ["project_doc_fallback_filenames", { reason: "AGENTS.md discovery lives in `discoverAgentsMd`" }],
-  ["project_doc_max_bytes", { reason: "AGENTS.md discovery lives in `discoverAgentsMd`" }],
   ["forced_chatgpt_workspace_id", { reason: "OpenAI workspace login; not applicable" }],
   ["forced_login_method", { reason: "OpenAI login; not applicable" }],
   ["cli_auth_credentials_store", { reason: "auth credential store; lands in Phase C (item 13)" }],
@@ -273,6 +272,19 @@ export async function importCodexConfig(
     }
   }
 
+  if ("project_doc_max_bytes" in parsed) {
+    const v = parsed.project_doc_max_bytes;
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+      layer.projectDocMaxBytes = Math.floor(v);
+    } else {
+      throw new ConfigLoadError(
+        `invalid codex config: ${options.filePath}: project_doc_max_bytes: ` +
+          `expected positive number, got ${typeof v}`,
+        options.filePath,
+      );
+    }
+  }
+
   // 3. Walk the parsed object for warnings.
   //    the known-field extraction so the warnings don't fire
   //    for keys we've already mapped.
@@ -402,6 +414,7 @@ const KNOWN_MAPPED_PARENTS: ReadonlySet<string> = new Set([
   "sandbox_workspace_write",
   "mcp_servers",
   "hook",
+  "project_doc_max_bytes",
 ]);
 
 /**

@@ -35,12 +35,13 @@ This is a long document. Different readers need different parts.
 
 | If you are... | Read | Then come back to |
 |---|---|---|
-| **A new contributor** adding a tool or permission mode | §1, §2, §5, §6, §17 (file layout), §20 (config) | §11 (adapter) when you touch MAP |
-| **A reviewer** evaluating the design | §1, §2, §3, §23 (decisions) | §22 (open questions) |
-| **A user** trying to understand what envoy-harness is | §1, §2 (end-to-end), §18 (CLI), §19 (config) | §13 (self-evolution) for advanced use |
+| **Learning “what a harness is”** (principles + layers) | **§1.5**, then §1.4, then §2 | §6 / §10 / §12 when you deepen one layer |
+| **A new contributor** adding a tool or permission mode | §1, §1.5, §2, §5, §6, §18 (file layout), §20 (config) | §11 (adapter) when you touch MAP |
+| **A reviewer** evaluating the design | §1, §1.5, §2, §3, §23 (decisions) | §22 (open questions) |
+| **A user** trying to understand what envoy-harness is | §1, §1.5, §2 (end-to-end), §19 (CLI), §20 (config) | §13 (self-evolution) for advanced use |
 | **An implementer** building v0 | All of it, in order | — |
 
-**If you read nothing else, read §1 (the strategic position) and §2 (the end-to-end example).** These are the only two sections where reading less is harmful.
+**If you read nothing else, read §1 (strategic position), §1.5 (harness map), and §2 (end-to-end example).** Those three are where reading less is harmful.
 
 ---
 
@@ -246,6 +247,103 @@ Corollaries already implemented, and where to find them: compaction asks for cau
 
 > **Source and calibration.** The framing above follows *Autonomy Is Causality: Toward a Minimal Ontology of Autonomous Intelligence* (Working Paper Draft 0.3, September 2026), §2.2 (one product, several problems), §5 (the five provisional projections), §9.7 (goal-sensitive over procedure-sensitive), §11 (what is not fundamental) and §15 (implications). That paper is deliberately exploratory — its evidence is a manual six-session simulation with human message transport, one scenario, one model family — and it claims no performance result. It is used here as a **vocabulary and a discipline**, not as evidence for any particular architecture; nothing in this document's design follows from it that was not also justified independently.
 
+### 1.5 Harness map: five principles, seven layers, code
+
+Most modern agent harnesses (coding agents, research agents, product “agent runtimes”) converge on the same job: **wrap a model in a loop that can act safely, with enough context, checks, and recovery that long tasks do not silently go wrong.**
+
+§1.4 answers *what is load-bearing* (the causal circuit vs scaffolding). This section answers *what every harness must do* and *where to find it in envoy*. Use it as the onboarding map; use later chapters for depth.
+
+```
+                 ┌─────────────────────────────────────────┐
+                 │  7. Observability  (trace, cost, UI)     │
+                 ├─────────────────────────────────────────┤
+                 │  6. Orchestration  (multi-agent / mesh)  │
+                 ├─────────────────────────────────────────┤
+                 │  5. Verification   (tests + LLM judges)  │
+                 ├─────────────────────────────────────────┤
+                 │  4. Memory         (session, compact)    │
+                 ├─────────────────────────────────────────┤
+                 │  3. Context        (prompt, AGENTS.md)   │
+                 ├─────────────────────────────────────────┤
+                 │  2. Tools          (action interface)    │
+                 ├─────────────────────────────────────────┤
+                 │  1. Constraint     (policy, sandbox)     │
+                 └─────────────────────────────────────────┘
+                              ▲
+                              │ wraps
+                    Cₜ → model → tools → Cₜ₊₁
+                         (causal circuit, §1.4)
+```
+
+#### Five design principles
+
+| # | Principle | Plain meaning | In envoy-harness |
+|---|-----------|---------------|------------------|
+| **1** | **Constrain** | Bound what the agent may do — at the tool surface, at call time, and in how much context/budget it may burn. | Tool schemas + registry; `permissions/` (modes, autoRun, presets); `sandbox/`; bash validators; PreToolUse ask hooks; `decision/`; cost / iteration caps; context budgets (`project_doc_max_bytes`, spill, compact keep). |
+| **2** | **Inform** | Give the model durable project truth so it does not invent process. | `agents-md/` (discover + concat + override); `system-prompt/`; `skills/`; plan injection; memory index; project config / trust. |
+| **3** | **Verify** | Check work with machines when possible; use models as judges when needed. | **Computational:** `bash` / FS tools running tests, linters, builds. **Reasoning:** `verifier/`, `guardian/` (heuristic + model reviewer), scoreboard. Verdicts are *predictions*, not substitutes for tool evidence (§1.4). |
+| **4** | **Correct** | Recover without letting a bad step poison the rest of the task. | Model: next-turn recovery after denied/failed tools. Harness: `ActionJournal` / undo; sandbox escalate-or-deny; compaction refuse-on-bad-summary; unknown-outcome notices. Human: askHandler / ACP permission; plan reject; abort. |
+| **5** | **Authorize progressively** | Prefer safe auto-allow; escalate to humans only when risk rises. | Permission mode × approval × autoRun; presets (`safe`, `ask-all`, `approve-all`, `webdev`, `mobile`); per-call host ask; plan propose → approve → execute; sandbox widening ladder. |
+
+These five are the **engineering contract**. §1.4’s ontology is the **discipline for not overbuilding**: every principle may be implemented by scaffolding modules, but none of those modules becomes a new “primitive of autonomy.”
+
+#### Seven layers → `packages/envoy-harness/src`
+
+Think of layers as **folders of responsibility**, not as a strict call stack. The agent loop sits in the middle and consults them.
+
+| Layer | Responsibility | Typical Python sketch | envoy modules (start here) | Deeper chapters |
+|-------|----------------|------------------------|----------------------------|-----------------|
+| **1. Constraint** | Behavior boundaries | `config.py` | `config/`, `permissions/`, `sandbox/`, `decision/`, `hooks/` | §6, §7, §8, §20 |
+| **2. Tools** | Action interface | `tool.py` | `tools/` (`builtin/`), `mcp/`, browser / mobile workers | §10 |
+| **3. Context** | What the model sees this turn | `prompt.py` | `system-prompt/`, `agents-md/`, `context/`, `skills/`, `plan/` | §9 |
+| **4. Memory** | Persist, compact, re-inject | `session.py`, `memory.py`, `compressor.py` | `session/`, `memories/`, `spill/`, compact on `Agent` | §3, §18 |
+| **5. Verification** | “Did it actually work?” | `loop_guard.py` | `verifier/`, `guardian/`, `scoreboard/`, `feedback/` | §12, §13 |
+| **6. Orchestration** | Coordinate agents / jobs | `agent.py`, `orchestrator.py` | `agent.ts`, `agent/run-loop.ts`, `subagent/`, `team/`, `jobs/`, protocol hosts | §3, §11, §15 |
+| **7. Observability** | See and audit what happened | (often missing) | `trace/`, cost, ACP activity / transcript UI, `doctor` | §14, §16 |
+
+**Where the loop lives.** `src/agent.ts` + `src/agent/run-loop.ts` + `src/agent/tool-executor.ts` are the causal circuit. Everything else is either projected *into* that loop (context, memory) or wraps calls *out* of it (constraint, tools, verify, orchestrate, observe).
+
+#### Base tools (the shared coding-agent surface)
+
+Industry sketches usually start with six tools. envoy ships those under slightly different names, plus production extras:
+
+| Common name | envoy tool | Notes |
+|-------------|------------|--------|
+| `read_file` | `read_file` | |
+| `write_file` | `write` | |
+| `edit_file` | `edit` | Prefer `apply_patch` for multi-hunk / multi-file edits |
+| `grep_search` | `grep` | |
+| `glob_search` | `glob` | |
+| `Bash` | `bash` | Always goes through permission + sandbox policy |
+
+**Extras that matter in practice:** `apply_patch`, read-only `git`, `browser_*` / `device_*` (registered only when webdev/mobile unlocked), `task` / collaboration aliases, jobs, `todo_write`. Default model catalog is the **coding core**; MCP and `web_search`/`web_fetch` are **deferred** until `tool_search` grants them on CLI hosts.
+
+#### How to study the code with this map
+
+1. Read the loop: `agent/run-loop.ts`, `agent/tool-executor.ts`.
+2. Trace one constrained call: `permissions/` → sandbox → tool execute → tool result back into the transcript.
+3. Trace one informed turn: AGENTS.md discovery → system prompt assembly → model `complete()`.
+4. Trace one verified fix: model runs tests via `bash` → optional `verifier` / `guardian`.
+5. Trace recovery: denied tool → next model turn; or bad write → `undoLastFileChange`.
+6. Trace progressive auth: preset / autoRun → ask hook → host `request_permission` (ACP).
+7. Only then open orchestration (`subagent/`, mesh) and observability (`trace/`).
+
+§2 walks a full user story across these layers. §18 lists the on-disk module tree.
+
+#### Control panel (observability + token spend)
+
+Operators steer a long run with five levers. One **trace spine** (`TraceEvent` → activity / `--json` / `--trace-file`) makes the levers visible; cost and compact APIs enforce them.
+
+```
+Context size ──► auto-compact / spill / AGENTS.md maxBytes
+Spend ($)     ──► warnAtUsd (0.8× ceiling) → maxCostUsd hard stop
+Work volume   ──► maxIterations / workBudget / subagent token_budget
+Cache         ──► promptCacheKey + prefix stability + priced cacheReadTokens
+Visibility    ──► cost_snapshot + context_compact + --json / --trace-file
+```
+
+Details and shipped-vs-next: §14 (cost), §16 (observability).
+
 ---
 
 ## 2. End-to-end example
@@ -317,14 +415,17 @@ envoy "refactor the auth module to use jose instead of jsonwebtoken, and add a t
    - state = ACTIVE
    → Session
 
-7. turn loop (agent.ts)
+7. turn loop (agent.ts / agent/run-loop.ts)
    loop:
-     7a. build context:
-         - load AGENTS.md (from step 2)
-         - load session history
-         - call transformContext (prune + inject)
-         - call convertToLlm (filter to LLM-visible messages)
-     7b. call model with current context
+     7a. build context (shipped path — no separate transformContext/llmFilter):
+         - ensure Setup/SessionStart hooks once (add-context → durable user)
+         - system prompt already seeded (AGENTS.md + sections from host start)
+         - assembleTurnContext (skills / memory index / plan) → ephemeral
+         - UserPromptSubmit (block | add-context)
+         - append user prompt (+ durable hook context); inject ephemeral after
+         - maybeAutoCompact (budget+summarize → escalate summary; PreCompact/PostCompact; flush)
+         - messagesForModel = session.messages + ephemeral splice
+     7b. call model with current context (`promptCacheKey` = session id)
      7c. for each event from model:
          - text_delta → append assistant/chunk
          - tool_call → fire PreToolUse hook → check permissions → execute → fire PostToolUse hook
@@ -590,9 +691,19 @@ export class Session {
 
 The states are exhaustively: `loading | active | reloading | compacting | cancelling | failed | closing | closed`. Each transition fires a hook (`SessionStart`, `Stop`, `SubagentStop`, `SessionEnd`, etc.) so user-defined hooks can react to state changes.
 
+> **Implementation note (shipped reality):** v0 does **not** keep an
+> explicit Session FSM object with a `compacting…` state field. The
+> durable `Session` / `PersistedSession` owns transcript + metadata;
+> the **turn loop, compact, and Stop/SessionEnd hooks live on `Agent`**
+> (`agent.ts` + `agent/run-loop.ts`). Compaction is a synchronous
+> critical section on the agent (PreCompact → swap → flush → PostCompact),
+> not a Session state transition. Treat the diagram above as the
+> conceptual lifecycle; do not expect `session.state === "compacting"` in
+> code.
+
 ### 3.4 The agent loop (the turn)
 
-The turn loop is what `session.run()` does. It is the actual heart of the agent.
+The turn loop is what `session.run()` / `Agent.run()` does. It is the actual heart of the agent.
 
 ```ts
 // src/agent.ts (the loop)
@@ -1370,11 +1481,11 @@ The hook system is the **extension surface** for users. They add a `[[hook.PreTo
 
 | Event | When | What handlers can do |
 |---|---|---|
-| `SessionStart` | Session is loaded, before first turn | `add-context` to inject instructions into the system prompt |
-| `UserPromptSubmit` | User submits a message | `block` (don't process), `add-context` |
+| `SessionStart` | Session is loaded, before first turn | `add-context` as durable user-role hook-context (UI-hidden) |
+| `UserPromptSubmit` | User submits a message | `block` (don't process), `add-context` (durable; UI-hidden) |
 | `PreToolUse` | Before a tool call | `block` (don't run tool), `modify` (change input) |
 | `PostToolUse` | After a tool call | `modify` (change result before it goes to the model) |
-| `PreCompact` | Before context compaction | `add-context` (inject things that must survive) |
+| `PreCompact` | Before any compaction path | `block`, `add-context` (survives compaction as durable hook-context) |
 | `PostCompact` | After context compaction | (mostly for logging) |
 | `Stop` | Main agent stops | (user may intervene; resume with new prompt) |
 | `SubagentStop` | A sub-agent stops | (logging) |
@@ -1718,47 +1829,17 @@ Tools are typed; the agent loop never calls raw functions. Each tool has an inpu
 | `write` | Write a file (overwrite or create) | `workspace-write` | 0.001 |
 | `edit` | Apply targeted edits (apply_patch) | `workspace-write` | 0.002 |
 | `bash` | Run a shell command | `read-only` (default; validators may add restrictions) | variable |
-| `git` | git operations: status, diff, commit, push, branch, PR | `workspace-write` | 0 |
+| `git` | Read-only git: status, diff, log, branchList | `read-only` | 0 |
 | `task` | Spawn a sub-agent (mesh-native) | `read-only` | 0.005 (orchestration) |
-| `mcp__*` | MCP tools (dynamically registered) | per-tool | per-tool |
+| `mcp__*` | MCP tools (bridged, deferred until `tool_search` on CLI) | per-tool | per-tool |
 
-### 10.2 The git tool (auto branch/commit/PR)
+**Catalog policy:** coding core (`CODING_BUILTIN_TOOLS`) is always model-facing. `browser_*` / `device_*` register only when the sandbox policy unlocks webdev/mobile. MCP bridge tools (and `web_search` / `web_fetch`) are deferred on CLI/ACP; enable via `tool_search`.
 
-```ts
-// src/tools/git.ts (sketch)
-export const gitTool: ToolDefinition<GitInput, GitOutput> = {
-  name: 'git',
-  description: 'Git operations: status, diff, commit, branch, push, PR creation.',
-  inputSchema: GitInputSchema,
-  outputSchema: GitOutputSchema,
-  requires: 'workspace-write',
-  costUsd: 0,
-  async execute(input, ctx) {
-    switch (input.op) {
-      case 'status': return runGit(['status', '--porcelain'], ctx.cwd)
-      case 'diff': return runGit(['diff', input.ref ?? 'HEAD'], ctx.cwd)
-      case 'commit': {
-        // Auto-create a branch if on main.
-        const currentBranch = await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], ctx.cwd)
-        if (currentBranch === 'main' || currentBranch === 'master') {
-          const newBranch = `envoy/${ctx.sessionId}-${Date.now()}`
-          await runGit(['checkout', '-b', newBranch], ctx.cwd)
-        }
-        return runGit(['commit', '-m', input.message, '--author', `envoy-harness <envoy@${ctx.ownerId}>`], ctx.cwd)
-      }
-      case 'push': {
-        return runGit(['push', '-u', 'origin', 'HEAD'], ctx.cwd)
-      }
-      case 'pr': {
-        // Use gh CLI if available; otherwise fail with a clear message.
-        return runGh(['pr', 'create', '--title', input.title, '--body', input.body ?? ''], ctx.cwd)
-      }
-    }
-  },
-}
-```
+### 10.2 The git tool (read-only)
 
-**Auto-branch** is the killer feature: when the agent commits, it never accidentally lands on `main` (or whatever the user's protected branch is). The branch is named `envoy/<sessionId>-<timestamp>`, so the user can easily find and squash.
+Shipped in `src/tools/builtin/git.ts` as **read-only** ops: `status`, `diff`, `log`, `branchList`. Mutating git (commit, push, checkout -b, PR) goes through **`bash`** so the six bash validators + sandbox apply the same policy as any other shell mutation.
+
+Auto branch/commit/PR as a first-class `git` op remains a **future** enhancement (sketch deferred); do not treat the old §10.2 sketch as the live contract.
 
 ### 10.3 The task tool (mesh-native sub-agent)
 
@@ -2466,75 +2547,39 @@ rate that collapses to a single value across subsets.
 
 ## 14. Cost tracking
 
-Cost is tracked **per turn, not per session end**.
+Cost is attributed **after each model response** (not only at session end). The loop in `src/agent/run-loop.ts` calls `CostTracker.addUsage`, emits a `cost_snapshot` trace event, warns at **80% of `maxCostUsd`**, and **aborts** when the hard ceiling is exceeded.
 
-```ts
-// src/cost/tracker.ts
-export class CostTracker {
-  private promptTokens = 0
-  private completionTokens = 0
-  private costByProvider = new Map<string, number>()
-  private readonly costCeilingUsd: number
-  private readonly warnAtUsd: number
+### 14.1 Shipped (`src/cost.ts`)
 
-  constructor(opts: { costCeilingUsd: number; warnAtUsd: number }) {
-    this.costCeilingUsd = opts.costCeilingUsd
-    this.warnAtUsd = opts.warnAtUsd
-  }
+- `DEFAULT_PRICING` + `computeCost(model, input, output)` (USD / MTok).
+- `CostTracker`: accumulates `inputTokens`, `outputTokens`, optional `cacheReadTokens`, `costUsd`.
+- **Cache reads** are priced at the model's **input** rate when adapters report them.
+- `maxCostUsd` on `AgentOptions` / `--max-cost-usd` (one-shot default $5).
+- `warnAtUsd` defaults to `0.8 * maxCostUsd` when a ceiling is set; first crossing emits `cost_snapshot` with `level: "warn"` (run continues).
+- Hard exceed: abort + transcript note (existing fail-closed behavior).
+- Visibility: `/cost`, `agent_end.metrics`, ACP activity one-liners from `cost_snapshot`.
 
-  /**
-   * Record a model call. Returns whether the call is allowed.
-   */
-  recordModelCall(call: { promptTokens: number; completionTokens: number; costUsd: number; provider: string }): { allowed: boolean; reason?: string } {
-    this.promptTokens += call.promptTokens
-    this.completionTokens += call.completionTokens
-    this.costByProvider.set(call.provider, (this.costByProvider.get(call.provider) ?? 0) + call.costUsd)
-    if (this.totalUsd >= this.costCeilingUsd) {
-      return { allowed: false, reason: `cost ceiling ${this.costCeilingUsd} exceeded` }
-    }
-    if (this.totalUsd >= this.warnAtUsd) {
-      // Surface to UI but don't stop.
-    }
-    return { allowed: true }
-  }
+### 14.2 Token / context controls (related)
 
-  get totalUsd(): number {
-    let sum = 0
-    for (const v of this.costByProvider.values()) sum += v
-    return sum
-  }
+| Lever | Mechanism |
+|-------|-----------|
+| Transcript size | `autoCompactThresholdTokens` (default 100k; `0` = off) → `compactWithBudget(keep, summarize)` (**budget + summarize dropped prefix**, folding prior rolling summaries) when that fits; if dry-run is over-budget, escalate to **LLM** `compactWithSummary` via the same `summarizeDroppedMessages` path as `/compact --summarize` (usage billed into `CostTracker`; turn-outline fed into summarizer; quality gate via `scoreCompactionSummary`); both paths `flushSession` + durable `compact` event with score; `/compact --budget` summarizes by default (`--drop-only` to truncate); `Agent.lifecyclePhase = compacting` during the critical section; `context_compact` trace |
+| Memory citations | Index renders `[memory:name]`; mid-turn `resolveCitedMemories` loads cited bodies (section / `#L10-20`) into ephemeral fragments; `/memory pin` promotes retained context to the store; consolidate writes `MEMORY.md` + near-dup Jaccard; `ENVOY_MEMORY_CONSOLIDATE_ASK=1` requires manual consolidate |
+| Spill lifecycle | bash/glob/grep spill; `purgeOwner` on ACP retire; GC by age (7d) + total bytes (512 MiB) |
+| Tool floods | Spill on CLI/ACP/MCP glob/grep under a shared store root; writes go to `session-<id>/` via `ownerSessionId` (shared ACP tool registry stays process-wide) |
+| AGENTS.md | `project_doc_max_bytes` from config → `discoverAgentsMd({ maxBytes })` |
+| Work volume | `maxIterations`, `workBudget`, subagent `token_budget` |
+| Prefix / cache | `promptCacheKey` = session id; ephemeral context after user message |
 
-  report(): CostReport {
-    return {
-      totalUsd: this.totalUsd,
-      byProvider: Object.fromEntries(this.costByProvider),
-      promptTokens: this.promptTokens,
-      completionTokens: this.completionTokens,
-    }
-  }
-}
-```
+### 14.3 Deferred
 
-**The user sees cost growing.** After each turn, the UI shows "spent $0.42 of $5.00 cap". If a model call would push over the cap, the call is refused, the model gets a `tool_result` with `isError: true` ("cost ceiling exceeded"), and the user is asked to extend the cap or end the session.
+- Pre-execution `estimator.ts` (heuristic range before start).
+- Per-provider cost map UI beyond the single running total.
+- Native tokenizer (estimates remain chars/4 in `context/budget.ts`).
+- ~~Full compaction forensic JSONL bump~~ — **shipped** as format **v3** (`_kind: "compaction"` + `migrateSessionFile` / `migrateSessionFileToLatest`).
+- ~~Multi-writer memory locking~~ — **shipped** (`memories/write-lease.ts`, root lock on `write` / consolidate commit).
 
-### 14.1 Pre-execution cost estimation
-
-For long-running tasks, the user wants a cost estimate **before** the agent starts. The estimator looks at the task's complexity (objective length, AGENTS.md size, history of similar tasks) and gives a range:
-
-```ts
-// src/cost/estimator.ts (sketch)
-export async function estimateCost(input: {
-  objective: string
-  agentsMdSize: number
-  historyMean: number  // mean cost of similar past tasks
-}): Promise<{ min: number; max: number; mean: number }> {
-  const base = input.historyMean * 1.2  // 20% buffer
-  const sizeAdjustment = Math.log2(input.agentsMdSize / 4096 + 1) * 0.05
-  return { min: base * 0.5, max: base * 2.0, mean: base + sizeAdjustment }
-}
-```
-
-This is a heuristic, not a guarantee. The actual cost may exceed the max. The estimator is for setting expectations, not for hard limits (those are the cap).
+**Shipped (constrain hardening):** pre-call refuse when spend is already at the ceiling or **input-token cost alone** would exceed `maxCostUsd` (before `complete()`); post-usage abort remains as a backstop. CLI one-shot/REPL install the same PreToolUse ask bridge as ACP (`installCliPermissionAskHook`). Host `resolveAgentRuntimeConfig` defaults `sandbox_backend` to **`auto`** for non-danger modes (explicit `none` opts out; `policyFromMode` stays `none` for hermetic library tests).
 
 ---
 
@@ -2599,53 +2644,40 @@ ALICE'S NODE (envoy-harness, continues)
 
 ## 16. Observability
 
-Every turn produces a stream of `SessionEvent`s. The user can see them in the TUI, in the JSON Lines output (`--json`), or in the web UI (future).
+**Spine rule:** one `TraceEvent` union in `src/trace/types.ts` → projections (ACP `session/activity` via `activity-format.ts`, CLI `--json`, optional `--trace-file`). Do not invent a parallel SessionEvent taxonomy for hosts.
 
-### 16.1 Event types
+### 16.1 Shipped trace kinds
 
-```ts
-export type SessionEvent = DiscriminatedUnion<{
-  'session_start': { config: ResolvedConfig, agentsMdBytes: number }
-  'session_end': { durationMs: number, costReport: CostReport, totalTurns: number }
-  'turn_start': { turnIndex: number }
-  'user_message': { text: string }
-  'assistant_text_delta': { delta: string }
-  'assistant_message': { content: string, toolCalls: ToolCall[] }
-  'tool_call': { name: string, input: unknown }
-  'tool_result': { name: string, result: unknown, isError: boolean, durationMs: number }
-  'tool_blocked': { name: string, reason: string, by: 'hook' | 'permission' }
-  'tool_denied': { name: string, reason: string, by: 'user' }
-  'hook_fired': { event: HookEventName, handlerCount: number, decision: HookDecision }
-  'permission_asked': { name: string, reason: string, answer: 'allow' | 'deny' | 'allow-session' }
-  'cost_update': { spentUsd: number, ceilingUsd: number, warning?: string }
-  'verifier_fired': { source: VerifierSource, verdict: Verdict, durationMs: number }
-  'turn_end': { turnIndex: number, costUsd: number }
-  'stop': { reason: 'completed' | 'user_stop' | 'cost_ceiling' | 'error' }
-}>
-```
+| Kind | When |
+|------|------|
+| `agent_start` / `agent_end` | `Agent.run` boundaries; metrics on end |
+| `model_response` | After each `complete()` (+ usage) |
+| `tool_call` / `tool_result` | Around tool execute |
+| `error` | Failures and loop hints; optional `severity: "hint" \| "failure"` |
+| `cost_snapshot` | After each `addUsage` (`info` / `warn` / `exceeded`) |
+| `context_compact` | After auto or manual budget/summary compact |
 
-### 16.2 JSON Lines output
+Default tracer is `NullTracer`. `--json` → `JsonLinesTracer` (stdout). `--verbose` → `VerboseTracer`. `--trace-file <path>` tees through a JSONL telemetry sink (`src/trace/telemetry.ts`) with a `dropped` counter for write failures.
+
+Durable **session** JSONL (`$ENVOY_HOME/sessions/<id>.jsonl`) stores transcript messages + narrow forensic events (`compact`, `child_spawn`, …) — complementary to the live trace, not a duplicate of every `TraceEvent`.
+
+### 16.2 Example (`--json`)
 
 ```
-$ envoy "summarize src/foo.ts" --json | tee session.jsonl
-{"kind":"session_start","config":{...},"agentsMdBytes":1024}
-{"kind":"user_message","text":"summarize src/foo.ts"}
-{"kind":"turn_start","turnIndex":0}
-{"kind":"assistant_text_delta","delta":"I'll read the file first."}
-{"kind":"tool_call","name":"read","input":{"path":"src/foo.ts"}}
-{"kind":"hook_fired","event":"PreToolUse","handlerCount":2,"decision":{"kind":"continue"}}
-{"kind":"tool_result","name":"read","result":{...},"isError":false,"durationMs":12}
-{"kind":"assistant_text_delta","delta":"\n\nSummary: ..."}
-{"kind":"turn_end","turnIndex":0,"costUsd":0.012}
-{"kind":"stop","reason":"completed"}
-{"kind":"session_end","durationMs":8432,"costReport":{...},"totalTurns":1}
+{"kind":"agent_start","sessionId":"…","model":"gpt-4o","cwd":"…","tools":["read_file","bash"],"ts":"…"}
+{"kind":"model_response","iteration":1,"stopReason":"tool_use","content":[…],"usage":{…},"ts":"…"}
+{"kind":"cost_snapshot","spentUsd":0.012,"ceilingUsd":5,"warnAtUsd":4,"level":"info","inputTokens":1200,"outputTokens":80,"ts":"…"}
+{"kind":"tool_call","iteration":1,"call":{…},"ts":"…"}
+{"kind":"tool_result","iteration":1,"callId":"…","toolName":"read_file","result":{…},"durationMs":12,"ts":"…"}
+{"kind":"context_compact","strategy":"budget","beforeTokens":120000,"afterTokens":58000,"droppedCount":40,"ts":"…"}
+{"kind":"agent_end","stopReason":"end_turn","iterations":3,"toolCalls":2,"metrics":{…},"ts":"…"}
 ```
 
-This format is consumable by `jq`, by trace UIs, by replay tools.
+### 16.3 Deferred
 
-### 16.3 The session log (durable)
-
-`$ENVOY_HOME/sessions/<sessionId>.jsonl` — append-only, one event per line. The session can be resumed after a crash by reading the log. This is the "model-visible means logged" invariant: anything the model sees is reconstructable from the log.
+- Full design-era `SessionEvent` union (`hook_fired`, `permission_asked`, `verifier_fired` as first-class kinds) — emit incrementally when call sites are ready.
+- OpenTelemetry exporter (JSONL remains canonical).
+- Doctor deep-dive into prior-run dropped markers beyond load/write probes.
 
 ---
 

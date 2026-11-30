@@ -30,6 +30,13 @@ const WorkflowTaskSchema = z.object({
     .string()
     .optional()
     .describe("Optional mesh peer routing hint"),
+  preferred_provider_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Optional SubagentProviderRegistry id (local / peer:… / acp:…)",
+    ),
 });
 
 const WorkflowParams = z.object({
@@ -67,6 +74,9 @@ function toInput(
     deadlineMs: t.deadline_ms,
     ...(t.preferred_peer_id !== undefined
       ? { preferredPeerId: t.preferred_peer_id }
+      : {}),
+    ...(t.preferred_provider_id !== undefined
+      ? { preferredProviderId: t.preferred_provider_id }
       : {}),
   };
 }
@@ -147,6 +157,7 @@ export function makeWorkflowTool(options: MakeWorkflowToolOptions): Tool {
 
         const out = await pipeline(submitter, tasks, {
           signal: ctx.abortSignal,
+          ...(maxSubagents !== undefined ? { maxSubagents } : {}),
           ...(onTaskComplete !== undefined ? { onTaskComplete } : {}),
           ...budgetOpts,
         });

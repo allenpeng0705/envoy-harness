@@ -17,7 +17,7 @@
  * | Event | honored decisions |
  * |---|---|
  * | `Setup`, `SessionStart`, `PreCompact` | `add-context`, `block` (PreCompact) |
- * | `UserPromptSubmit` | `block` |
+ * | `UserPromptSubmit` | `block`, `add-context` |
  * | `PermissionRequest` | `block` |
  * | `Stop`, `SessionEnd`, `PostCompact`, `SubagentStop`, `Notification` | observer (any decision ignored) |
  */
@@ -144,14 +144,26 @@ export async function fireContextHook(
   return { context: "", blocked: undefined };
 }
 
-/** Fire `UserPromptSubmit`; a `block` cancels the turn before the model. */
+/**
+ * Fire `UserPromptSubmit`. `block` cancels the turn; `add-context`
+ * is returned for the caller to append as durable hook-context.
+ */
 export async function fireUserPromptSubmit(
   hooks: HookFirer | undefined,
   payload: UserPromptSubmitPayload,
-): Promise<{ blocked: string | undefined }> {
-  if (hooks === undefined) return { blocked: undefined };
+): Promise<{ blocked: string | undefined; context: string }> {
+  if (hooks === undefined) return { blocked: undefined, context: "" };
   const decision = await hooks.fire("UserPromptSubmit", payload);
-  return decision.kind === "block" ? { blocked: decision.reason } : { blocked: undefined };
+  if (decision.kind === "block") {
+    return { blocked: decision.reason, context: "" };
+  }
+  if (decision.kind === "add-context") {
+    return {
+      blocked: undefined,
+      context: renderHookContext("UserPromptSubmit", decision.content),
+    };
+  }
+  return { blocked: undefined, context: "" };
 }
 
 /**
@@ -224,6 +236,37 @@ export const fireNotification = (
   hooks: HookFirer | undefined,
   payload: NotificationPayload,
 ): Promise<void> => fireObserver(hooks, "Notification", payload);
+
+/**
+ * Fire Setup + SessionStart and return any `add-context` payloads.
+ * Hosts (one-shot / REPL / ACP) should append non-empty contexts as
+ * durable user-role messages before the first model turn.
+ */
+export async function collectStartupHookContexts(
+  hooks: HookFirer | undefined,
+  opts: { cwd: string; sessionId: string; model?: string },
+): Promise<{ contexts: string[]; blocked: string | undefined }> {
+  const contexts: string[] = [];
+  const setup = await fireSetup(hooks, {
+    cwd: opts.cwd,
+    sessionId: opts.sessionId,
+  });
+  if (setup.blocked !== undefined) {
+    return { contexts, blocked: setup.blocked };
+  }
+  if (setup.context.length > 0) contexts.push(setup.context);
+
+  const started = await fireSessionStart(hooks, {
+    sessionId: opts.sessionId,
+    cwd: opts.cwd,
+    ...(opts.model !== undefined ? { model: opts.model } : {}),
+  });
+  if (started.blocked !== undefined) {
+    return { contexts, blocked: started.blocked };
+  }
+  if (started.context.length > 0) contexts.push(started.context);
+  return { contexts, blocked: undefined };
+}
 
 /** Re-export for callers that only need the decision type. */
 export type { HookDecision };

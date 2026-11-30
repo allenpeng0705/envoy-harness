@@ -43,6 +43,13 @@ import {
  * Throws if the file exists but is malformed — the user
  * should fix it manually, not have us silently drop entries.
  */
+/** Parse a scoreboard YAML string (empty → []). */
+export function parseScoreboardYaml(raw: string): Scoreboard {
+  if (raw.trim().length === 0) return [];
+  const parsed = parseYaml(raw);
+  return ScoreboardSchema.parse(parsed);
+}
+
 export async function readScoreboard(filePath: string): Promise<Scoreboard> {
   let raw: string;
   try {
@@ -51,25 +58,48 @@ export async function readScoreboard(filePath: string): Promise<Scoreboard> {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw err;
   }
-  // A present-but-empty file is an empty scoreboard (a fresh peer).
-  if (raw.trim().length === 0) return [];
-  const parsed = parseYaml(raw);
-  return ScoreboardSchema.parse(parsed);
+  return parseScoreboardYaml(raw);
 }
+
+/** In-process mutex chain per resolved scoreboard path. */
+const appendEntryChains = new Map<string, Promise<unknown>>();
 
 /**
  * Append a new entry to the scoreboard. Atomic write via
  * temp + rename. The file is created if it doesn't exist.
+ *
+ * Concurrent appends for the same path are serialized in-process
+ * so read-modify-write cycles cannot drop entries.
  */
 export async function appendEntry(
   filePath: string,
   entry: ScoreboardEntry,
 ): Promise<void> {
-  // Validate before write.
-  const validated = ScoreboardEntrySchema.parse(entry);
-  const existing = await readScoreboard(filePath);
-  existing.push(validated);
-  await writeScoreboard(filePath, existing);
+  const key = path.resolve(filePath);
+  const prev = appendEntryChains.get(key) ?? Promise.resolve();
+  const run = prev.then(
+    async () => {
+      const validated = ScoreboardEntrySchema.parse(entry);
+      const existing = await readScoreboard(filePath);
+      existing.push(validated);
+      await writeScoreboard(filePath, existing);
+    },
+    async () => {
+      // Prior failure must not block this append.
+      const validated = ScoreboardEntrySchema.parse(entry);
+      const existing = await readScoreboard(filePath);
+      existing.push(validated);
+      await writeScoreboard(filePath, existing);
+    },
+  );
+  appendEntryChains.set(
+    key,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  await run;
 }
 
 /**
@@ -139,22 +169,52 @@ export async function readAdoptions(
   return FederatedAdoptionsSchema.parse(parsed);
 }
 
+/** In-process mutex chain per resolved adoptions path. */
+const appendAdoptionChains = new Map<string, Promise<unknown>>();
+
 /**
  * Append a record to the federated adoptions log. Atomic
  * write via temp + rename. The file is created if it
  * doesn't exist.
+ *
+ * Concurrent appends for the same path are serialized
+ * in-process (same pattern as `appendEntry`).
  */
 export async function appendAdoption(
   filePath: string,
   record: FederatedAdoptionRecord,
 ): Promise<void> {
-  const validated = FederatedAdoptionsSchema.element.parse(record);
-  const existing = await readAdoptions(filePath);
-  existing.push(validated);
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.tmp`;
-  await fs.writeFile(tmp, stringifyYaml(existing), "utf8");
-  await fs.rename(tmp, filePath);
+  const key = path.resolve(filePath);
+  const prev = appendAdoptionChains.get(key) ?? Promise.resolve();
+  const run = prev.then(
+    async () => {
+      const validated = FederatedAdoptionsSchema.element.parse(record);
+      const existing = await readAdoptions(filePath);
+      existing.push(validated);
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      const tmp = `${filePath}.tmp`;
+      await fs.writeFile(tmp, stringifyYaml(existing), "utf8");
+      await fs.rename(tmp, filePath);
+    },
+    async () => {
+      // Prior failure must not block this append.
+      const validated = FederatedAdoptionsSchema.element.parse(record);
+      const existing = await readAdoptions(filePath);
+      existing.push(validated);
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      const tmp = `${filePath}.tmp`;
+      await fs.writeFile(tmp, stringifyYaml(existing), "utf8");
+      await fs.rename(tmp, filePath);
+    },
+  );
+  appendAdoptionChains.set(
+    key,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  await run;
 }
 
 /**
@@ -178,17 +238,25 @@ export async function hashRuleset(
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
-/**
- * Sign the canonical payload of a scoreboard entry. v0:
- * SHA-256 of the JSON-serialized fields minus the
- * `ownerSignature` itself. Phase 2+ replaces this with
- * Ed25519 via the owner's key.
- */
-export async function signEntry(
+/** Options for signing / verifying scoreboard entries. */
+export interface ScoreboardSignOptions {
+  /** PKCS#8 Ed25519 private PEM. When set, signs as `ed25519:<base64>`. */
+  privateKeyPem?: string;
+  /** SPKI Ed25519 public PEM for verify. */
+  publicKeyPem?: string;
+  /**
+   * When true, reject legacy SHA-256 signatures and do not fall
+   * back to env owner keys — caller must supply `publicKeyPem`.
+   * Used by federated pull.
+   */
+  requireEd25519?: boolean;
+}
+
+/** Canonical JSON payload for signing (stable field order). */
+export function canonicalEntryPayload(
   entry: Omit<ScoreboardEntry, "ownerSignature">,
-): Promise<string> {
-  const { createHash } = await import("node:crypto");
-  const canonical = JSON.stringify({
+): string {
+  return JSON.stringify({
     version: entry.version,
     hypothesis: entry.hypothesis,
     rulesetHash: entry.rulesetHash,
@@ -198,26 +266,82 @@ export async function signEntry(
     nRuns: entry.nRuns,
     status: entry.status,
     createdAt: entry.createdAt,
+    ...(entry.ruleNames !== undefined ? { ruleNames: entry.ruleNames } : {}),
+    ...(entry.agentsMdDelta !== undefined
+      ? { agentsMdDelta: entry.agentsMdDelta }
+      : {}),
   });
+}
+
+/**
+ * Sign the canonical payload of a scoreboard entry.
+ *
+ * - With `privateKeyPem` (or resolved env key): `ed25519:<base64>`.
+ * - Without a key: SHA-256 hex of the payload (legacy v0; still
+ *   verified for backward compat with existing scoreboards).
+ */
+export async function signEntry(
+  entry: Omit<ScoreboardEntry, "ownerSignature">,
+  options: ScoreboardSignOptions = {},
+): Promise<string> {
+  const canonical = canonicalEntryPayload(entry);
+  let privateKeyPem = options.privateKeyPem;
+  if (privateKeyPem === undefined) {
+    const { resolveOwnerPrivateKeyPem } = await import("./owner-key.js");
+    privateKeyPem = await resolveOwnerPrivateKeyPem();
+  }
+  if (privateKeyPem !== undefined) {
+    const { ED25519_SIG_PREFIX, signEd25519 } = await import("./owner-key.js");
+    return `${ED25519_SIG_PREFIX}${signEd25519(canonical, privateKeyPem)}`;
+  }
+  const { createHash } = await import("node:crypto");
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
 /**
- * Verify a scoreboard entry's signature. v0: recompute the
- * SHA-256 of the canonical payload and compare to
- * `ownerSignature`. Returns `true` iff the signature is valid.
+ * Verify a scoreboard entry's signature.
  *
- * **What this protects against:** accidental corruption of
- * the scoreboard file. A malicious process can still rewrite
- * the file (signing is local; Ed25519 with the owner's key
- * is the real protection — Phase 2).
- *
- * **What this does NOT protect against:** a peer lying about
- * its identity. v0 trusts the `PeerSource` to return the
- * right entries. Phase 2 adds peer-key verification.
+ * - `ed25519:…` → Ed25519 verify (needs public key via options/env).
+ * - otherwise → legacy SHA-256 recompute (corruption check only).
  */
-export async function verifyEntrySignature(entry: ScoreboardEntry): Promise<boolean> {
+export async function verifyEntrySignature(
+  entry: ScoreboardEntry,
+  options: ScoreboardSignOptions = {},
+): Promise<boolean> {
   const { ownerSignature, ...rest } = entry;
-  const expected = await signEntry(rest);
+  const canonical = canonicalEntryPayload(rest);
+  const { ED25519_SIG_PREFIX, resolveOwnerPublicKeyPem, verifyEd25519 } =
+    await import("./owner-key.js");
+
+  if (options.requireEd25519 === true) {
+    if (!ownerSignature.startsWith(ED25519_SIG_PREFIX)) return false;
+    if (
+      options.publicKeyPem === undefined ||
+      options.publicKeyPem.trim().length === 0
+    ) {
+      return false;
+    }
+    const sig = ownerSignature.slice(ED25519_SIG_PREFIX.length);
+    return verifyEd25519(canonical, sig, options.publicKeyPem);
+  }
+
+  if (ownerSignature.startsWith(ED25519_SIG_PREFIX)) {
+    let publicKeyPem = options.publicKeyPem;
+    if (publicKeyPem === undefined) {
+      publicKeyPem = await resolveOwnerPublicKeyPem(
+        undefined,
+        options.privateKeyPem,
+      );
+    }
+    if (publicKeyPem === undefined) {
+      return false;
+    }
+    const sig = ownerSignature.slice(ED25519_SIG_PREFIX.length);
+    return verifyEd25519(canonical, sig, publicKeyPem);
+  }
+
+  // Legacy SHA-256 integrity hash (local / v0 only — not federated trust).
+  const { createHash } = await import("node:crypto");
+  const expected = createHash("sha256").update(canonical, "utf8").digest("hex");
   return expected === ownerSignature;
 }

@@ -44,6 +44,8 @@ export {
   type ProtocolDiscoveryEvent,
   type ProtocolPeerHealth,
   type ProtocolScoreboardEntry,
+  type ProtocolVerifierScoreboardEntry,
+  type ProtocolSelfEvolveResult,
   type ProtocolTeamAgentStatus,
   type ProtocolTeamJob,
   type ProtocolPeerInfo,

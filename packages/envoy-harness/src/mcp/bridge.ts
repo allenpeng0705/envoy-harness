@@ -21,9 +21,11 @@ import type {
 import {
   multimodalToolContentToText,
 } from "../tools/multimodal.js";
+import { withExposure } from "../tools/deferred.js";
 import type { Tool, ToolResult } from "../tools/types.js";
 import {
   mcpToolName,
+  parseMcpToolName,
   type McpCallToolResult,
   type McpClientRegistry,
 } from "./types.js";
@@ -72,10 +74,20 @@ export function formatMcpResult(result: McpCallToolResult): string {
  * tool registry. Duplicate server names (or duplicate tool names within a
  * server) throw via the registry's own duplicate checks.
  */
+export interface RegisterMcpToolsOptions {
+  /**
+   * When true (CLI default), tools are deferred until `tool_search`
+   * grants them. Library callers may leave false for always-visible MCP.
+   */
+  deferred?: boolean;
+}
+
 export async function registerMcpTools(
   tools: { register(tool: Tool): unknown },
   registry: McpClientRegistry,
+  options?: RegisterMcpToolsOptions,
 ): Promise<McpToolBridgeResult> {
+  const deferred = options?.deferred === true;
   let registered = 0;
   const catalog: string[] = [];
   const errors: Array<{ server: string; error: string }> = [];
@@ -96,7 +108,8 @@ export async function registerMcpTools(
     }
     for (const tool of mcpTools) {
       const fullName = mcpToolName(serverName, tool.name);
-      tools.register({
+      const parsed = parseMcpToolName(fullName);
+      const bridged: Tool = {
         name: fullName,
         description: tool.description,
         parameters: tool.inputSchema,
@@ -110,10 +123,17 @@ export async function registerMcpTools(
                 err instanceof Error ? err.message : String(err)
               }`,
               isError: true,
+              meta: {
+                mcp: {
+                  server: parsed?.serverName ?? serverName,
+                  tool: parsed?.toolName ?? tool.name,
+                },
+              },
             };
           }
         },
-      });
+      };
+      tools.register(deferred ? withExposure(bridged, "deferred") : bridged);
       registered++;
       catalog.push(fullName);
     }

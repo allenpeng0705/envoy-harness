@@ -43,6 +43,7 @@
 import { createHash } from "node:crypto";
 
 import type { Memory, MemoryStore } from "./store.js";
+import { withMemoryWriteLease } from "./write-lease.js";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -78,6 +79,17 @@ export interface ConsolidateOptions {
   /** Optional override for the hash file name.
    *  Default: `<memoryRoot>/.envoy-harness-memory-hashes.json`. */
   hashFile?: string;
+  /**
+   * Jaccard token-overlap threshold for near-duplicate
+   * rejection against existing bodies (0..1). Default 0.85.
+   * Set 0 to disable near-dup checks (hash-only).
+   */
+  nearDupThreshold?: number;
+  /**
+   * When true (default), rewrite `MEMORY.md` handbook
+   * index after a successful pass that added memories.
+   */
+  writeMemoryHandbook?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +146,75 @@ export function hashMemoryBody(mem: Memory): string {
   return createHash("sha256").update(normalized).digest("hex");
 }
 
+const NEAR_DUP_STOP = new Set([
+  "the",
+  "a",
+  "an",
+  "and",
+  "or",
+  "to",
+  "of",
+  "in",
+  "for",
+  "is",
+  "are",
+  "be",
+  "this",
+  "that",
+  "with",
+]);
+
+/** Token set for near-duplicate Jaccard. */
+export function memoryBodyTokens(body: string): Set<string> {
+  const out = new Set<string>();
+  for (const t of body.toLowerCase().match(/[a-z0-9_./-]{3,}/g) ?? []) {
+    if (!NEAR_DUP_STOP.has(t)) out.add(t);
+  }
+  return out;
+}
+
+/** Jaccard similarity of two token sets. */
+export function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 && b.size === 0) return 1;
+  if (a.size === 0 || b.size === 0) return 0;
+  let inter = 0;
+  for (const t of a) {
+    if (b.has(t)) inter += 1;
+  }
+  return inter / (a.size + b.size - inter);
+}
+
+/** Write / refresh the reserved MEMORY.md handbook index. */
+export async function writeMemoryHandbook(
+  store: MemoryStore,
+): Promise<void> {
+  const root =
+    typeof store.getMemoryRoot === "function" ? store.getMemoryRoot() : null;
+  if (root === null) return;
+  const list = await store.list();
+  const lines = [
+    "---",
+    "tags: [handbook]",
+    `created: ${new Date().toISOString().slice(0, 10)}`,
+    "---",
+    "",
+    "# MEMORY",
+    "",
+    "Always-loaded handbook index of durable memories.",
+    "Cite with `[memory:<name>]`. Load bodies via `read_file`.",
+    "",
+  ];
+  for (const m of list) {
+    const tags = m.tags.length > 0 ? ` (${m.tags.join(", ")})` : "";
+    lines.push(`- [memory:${m.name}] ${m.title}${tags}`);
+  }
+  lines.push("");
+  const fs = await import("node:fs/promises");
+  const path = await import("node:path");
+  await fs.mkdir(root, { recursive: true });
+  await fs.writeFile(path.join(root, "MEMORY.md"), lines.join("\n"), "utf8");
+}
+
 // ---------------------------------------------------------------------------
 // Consolidate
 // ---------------------------------------------------------------------------
@@ -159,73 +240,111 @@ export async function consolidateMemories(
     typeof (store as { getMemoryRoot?: () => string }).getMemoryRoot === "function"
       ? (store as { getMemoryRoot: () => string }).getMemoryRoot()
       : null;
-  const hashFile = opts.hashFile ?? (root ? `${root}/.envoy-harness-memory-hashes.json` : null);
 
-  // Pull existing hashes (so re-runs dedup against
-  // the prior state).
-  const hashes: HashStoreShape = hashFile
-    ? await loadHashStore(hashFile)
-    : { version: 1, hashes: {} };
-
-  // Pre-seed hashes from the existing memories. The
-  // hash file only tracks memories THIS process
-  // wrote; a pre-existing memory (seeded by the user
-  // or another tool) wouldn't be in the file. We
-  // scan the store and add their hashes so the
-  // first-run dedup catches them.
-  try {
-    const existing = await store.list();
-    for (const m of existing) {
-      if (hashes.hashes[m.name] === undefined) {
-        const mem = await store.read(m.name);
-        if (mem !== undefined) {
-          hashes.hashes[m.name] = hashMemoryBody(mem);
-        }
-      }
-    }
-  } catch {
-    // Store is unavailable (e.g. missing directory).
-    // Skip pre-seeding; the dedup still works against
-    // the hash file.
-  }
-
-  // Ask the LLM for the candidates. A throw here
-  // surfaces as a fatal error — the caller catches
-  // and degrades to "no consolidation".
+  // LLM extract stays OUTSIDE the write lease (can be slow). Dedup +
+  // writes + hash sidecar run under the root lease so a second process
+  // cannot interleave.
   const candidates = await opts.extract(messages);
 
-  const added: Memory[] = [];
-  const duplicates: Memory[] = [];
-  const rejected: { memory: Memory; reason: string }[] = [];
+  const commit = async (): Promise<ConsolidateResult> => {
+    const hashFile =
+      opts.hashFile ?? (root ? `${root}/.envoy-harness-memory-hashes.json` : null);
 
-  for (const mem of candidates) {
-    if (!mem.name || !mem.title) {
-      rejected.push({ memory: mem, reason: "missing name or title" });
-      continue;
-    }
-    const hash = hashMemoryBody(mem);
-    // Check against existing memories' hashes.
-    if (Object.values(hashes.hashes).includes(hash)) {
-      duplicates.push(mem);
-      continue;
-    }
-    // Write the new memory.
+    const hashes: HashStoreShape = hashFile
+      ? await loadHashStore(hashFile)
+      : { version: 1, hashes: {} };
+
     try {
-      await store.write(mem);
-      added.push(mem);
-      hashes.hashes[mem.name] = hash;
-    } catch (err) {
-      rejected.push({
-        memory: mem,
-        reason: (err as Error).message,
-      });
+      const existing = await store.list();
+      for (const m of existing) {
+        if (hashes.hashes[m.name] === undefined) {
+          const mem = await store.read(m.name);
+          if (mem !== undefined) {
+            hashes.hashes[m.name] = hashMemoryBody(mem);
+          }
+        }
+      }
+    } catch {
+      // Skip pre-seeding when store unavailable.
     }
-  }
 
-  // Persist the updated hash store.
-  if (hashFile) {
-    await saveHashStore(hashFile, hashes);
-  }
+    const nearDupThreshold = opts.nearDupThreshold ?? 0.85;
+    const existingBodies: Set<string>[] = [];
+    try {
+      const existing = await store.list();
+      for (const m of existing) {
+        const mem = await store.read(m.name);
+        if (mem !== undefined) {
+          existingBodies.push(memoryBodyTokens(mem.body));
+        }
+      }
+    } catch {
+      // ignore
+    }
 
-  return { added, duplicates, rejected };
+    const added: Memory[] = [];
+    const duplicates: Memory[] = [];
+    const rejected: { memory: Memory; reason: string }[] = [];
+
+    for (const mem of candidates) {
+      if (!mem.name || !mem.title) {
+        rejected.push({ memory: mem, reason: "missing name or title" });
+        continue;
+      }
+      const hash = hashMemoryBody(mem);
+      if (Object.values(hashes.hashes).includes(hash)) {
+        duplicates.push(mem);
+        continue;
+      }
+      if (nearDupThreshold > 0) {
+        const tokens = memoryBodyTokens(mem.body);
+        let near = false;
+        if (tokens.size >= 4) {
+          for (const existing of existingBodies) {
+            if (
+              existing.size >= 4 &&
+              jaccardSimilarity(tokens, existing) >= nearDupThreshold
+            ) {
+              near = true;
+              break;
+            }
+          }
+        }
+        if (near) {
+          duplicates.push(mem);
+          continue;
+        }
+      }
+      try {
+        await store.write(mem);
+        added.push(mem);
+        hashes.hashes[mem.name] = hash;
+        existingBodies.push(memoryBodyTokens(mem.body));
+      } catch (err) {
+        rejected.push({
+          memory: mem,
+          reason: (err as Error).message,
+        });
+      }
+    }
+
+    if (hashFile) {
+      await saveHashStore(hashFile, hashes);
+    }
+
+    if (added.length > 0 && opts.writeMemoryHandbook !== false) {
+      try {
+        await writeMemoryHandbook(store);
+      } catch {
+        // Handbook write is best-effort.
+      }
+    }
+
+    return { added, duplicates, rejected };
+  };
+
+  if (root !== null) {
+    return withMemoryWriteLease(root, commit);
+  }
+  return commit();
 }

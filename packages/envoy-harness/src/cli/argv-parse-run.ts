@@ -22,6 +22,9 @@ const RUN_FLAGS = new Set([
   "--cwd",
   "--max-turns",
   "--max-cost-usd",
+  "--auto-compact-tokens",
+  "--auto-compact-keep",
+  "--trace-file",
   "--resume",
   "--resume-remote",
   "--fork",
@@ -69,6 +72,9 @@ const RUN_VALUED_FLAGS = new Set([
   "--cwd",
   "--max-turns",
   "--max-cost-usd",
+  "--auto-compact-tokens",
+  "--auto-compact-keep",
+  "--trace-file",
   "--resume",
   "--resume-remote",
   "--fork",
@@ -106,6 +112,9 @@ export function parseRunArgs(argv: ReadonlyArray<string>): RunParsedArgs {
     cwd: undefined,
     maxTurns: undefined,
     maxCostUsd: undefined,
+    autoCompactThresholdTokens: undefined,
+    autoCompactKeepTokens: undefined,
+    traceFile: undefined,
     noSubagents: false,
     runCode: false,
     codeMode: false,
@@ -293,6 +302,25 @@ export function parseRunArgs(argv: ReadonlyArray<string>): RunParsedArgs {
             out.maxCostUsd = n;
             break;
           }
+          case "--auto-compact-tokens": {
+            const n = Number(value);
+            if (!Number.isFinite(n) || n < 0) {
+              throw new ArgvError(`invalid --auto-compact-tokens: ${value}`);
+            }
+            out.autoCompactThresholdTokens = n;
+            break;
+          }
+          case "--auto-compact-keep": {
+            const n = Number(value);
+            if (!Number.isFinite(n) || n <= 0) {
+              throw new ArgvError(`invalid --auto-compact-keep: ${value}`);
+            }
+            out.autoCompactKeepTokens = n;
+            break;
+          }
+          case "--trace-file":
+            out.traceFile = value;
+            break;
           case "--resume":
             out.resume = value;
             break;

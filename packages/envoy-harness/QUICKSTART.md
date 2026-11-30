@@ -419,7 +419,7 @@ lives in Part 2.
 | **Scoreboard + federated adoptions** | `envoy-harness self-evolve --pull` + REPL `/scoreboard` | `FederatedScoreboard` in `src/scoreboard/` |
 | **Self-evolve** | `envoy-harness self-evolve [--commit] [--pull]` | `SelfEvolve.runOneCycle(...)` in `src/scoreboard/self-evolve.ts` |
 | **JSON Lines trace** | `envoy-harness --json` | `JsonLinesTracer` in `src/trace/` |
-| **MCP (type seam)** | REPL `/mcp` (reads the real `McpClientRegistry`) | `McpClientRegistry` in `src/mcp/` (stdio transport pending) |
+| **MCP** | REPL `/mcp`; CLI wires `[mcp_servers]` via `registerMcpTools` | `McpClientRegistry` + bridge; Agent auto-bridges if only `mcpClients` is set |
 | **TOML config** | `--config <path>` + `$ENVOY_HARNESS_CONFIG` | `loadConfig({filePath?})` in `src/config/` |
 | **Cost tracking** | Always on; `envoy-harness --max-cost-usd` cap | `CostTracker` in `src/cost.ts` |
 | **Cross-agent verification** | `agent.crossVerify?: CrossVerifyFn` | `defaultCrossVerify` in `src/verifier/cross.ts` |

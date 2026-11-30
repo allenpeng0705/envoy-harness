@@ -23,14 +23,22 @@ export {
   PERSISTED_SESSION_FORMAT_VERSION,
   SUPPORTED_SESSION_FORMAT_VERSIONS,
   buildCreateHeader,
+  buildSessionCompactionRecord,
   buildSessionEvent,
+  isSessionCompactionRecord,
   isSessionEventRecord,
   resolveHeaderFormatVersion,
+  type CompactionStrategy,
   type PersistedHeader,
+  type SessionCompactionRecord,
   type SessionEventKind,
   type SessionEventRecord,
 } from "./format.js";
-export { migrateSessionFile, type MigrateSessionFileResult } from "./migrate.js";
+export {
+  migrateSessionFile,
+  migrateSessionFileToLatest,
+  type MigrateSessionFileResult,
+} from "./migrate.js";
 export {
   SessionFileBusyError,
   acquireSessionWriteLease,

@@ -76,6 +76,7 @@ import {
   runVerifierRules,
   type VerifierRule,
 } from "../verifier/index.js";
+import { sanitizeObjectiveForHypothesize } from "../verifier/failure-journal.js";
 import type { AgentResult, ModelAdapter, ModelResponse } from "../index.js";
 
 // ---------------------------------------------------------------------------
@@ -124,6 +125,11 @@ export interface HypothesisProvider {
      * a missing field means "no feedback store wired."
      */
     feedbackSignals?: ReadonlyArray<SelfEvolveFeedbackSignal>;
+    /**
+     * Optional post-turn verify misses (fail/partial/disputed)
+     * from live agent turns — distinct from scoreboard cycle entries.
+     */
+    recentTaskFailures?: ReadonlyArray<SelfEvolveTaskFailure>;
   }): Promise<Hypothesis | null>;
 }
 
@@ -142,10 +148,25 @@ export interface SelfEvolveFeedbackSignal {
   readonly messageIndex?: number;
 }
 
+/** Task-level verify miss fed into hypothesize (§13). */
+export interface SelfEvolveTaskFailure {
+  readonly kind: "fail" | "partial" | "disputed";
+  readonly objective: string;
+  readonly ts: string;
+  readonly sources?: ReadonlyArray<string>;
+  readonly detail?: string;
+  readonly sessionId?: string;
+}
+
 /** A hypothesis is a full new ruleset (not a patch). */
 export interface Hypothesis {
   text: string;
   ruleChanges: VerifierRule[];
+  /**
+   * Optional additive AGENTS.md section (max ~4k). Appended on
+   * commit when the cycle is kept; never a full-file rewrite.
+   */
+  agentsMdDelta?: string;
 }
 
 /**
@@ -177,6 +198,8 @@ export class ModelHypothesisProvider implements HypothesisProvider {
   async proposeHypothesis(input: {
     currentRules: ReadonlyArray<VerifierRule>;
     recentFailures: ReadonlyArray<ScoreboardEntry>;
+    feedbackSignals?: ReadonlyArray<SelfEvolveFeedbackSignal>;
+    recentTaskFailures?: ReadonlyArray<SelfEvolveTaskFailure>;
   }): Promise<Hypothesis | null> {
     const prompt = buildHypothesisPrompt(input);
     const response = await this.model.complete({
@@ -204,6 +227,8 @@ export class ModelHypothesisProvider implements HypothesisProvider {
 export function buildHypothesisPrompt(input: {
   currentRules: ReadonlyArray<VerifierRule>;
   recentFailures: ReadonlyArray<ScoreboardEntry>;
+  feedbackSignals?: ReadonlyArray<SelfEvolveFeedbackSignal>;
+  recentTaskFailures?: ReadonlyArray<SelfEvolveTaskFailure>;
 }): string {
   const rulesJson = JSON.stringify(
     input.currentRules.map((r) => ({ name: r.name, description: r.description })),
@@ -221,6 +246,40 @@ export function buildHypothesisPrompt(input: {
     null,
     2,
   );
+  const feedbackJson =
+    input.feedbackSignals !== undefined && input.feedbackSignals.length > 0
+      ? JSON.stringify(
+          input.feedbackSignals.map((s) => ({
+            polarity: s.polarity,
+            score: s.score,
+            sessionId: s.sessionId,
+            ts: s.ts,
+            ...(s.messageIndex !== undefined
+              ? { messageIndex: s.messageIndex }
+              : {}),
+          })),
+          null,
+          2,
+        )
+      : "[]";
+  const taskFailuresJson =
+    input.recentTaskFailures !== undefined &&
+    input.recentTaskFailures.length > 0
+      ? JSON.stringify(
+          input.recentTaskFailures.map((t) => {
+            // Re-sanitize at prompt time (journal may be older / longer).
+            return {
+              kind: t.kind,
+              objective: sanitizeObjectiveForHypothesize(t.objective),
+              ts: t.ts,
+              ...(t.sources !== undefined ? { sources: t.sources } : {}),
+              // detail omitted — avoid free-form leakage into hypothesize
+            };
+          }),
+          null,
+          2,
+        )
+      : "[]";
   return `You are the self-evolution optimizer for envoy-harness.
 
 # Current ruleset
@@ -229,12 +288,21 @@ ${rulesJson}
 # Recent scoreboard entries
 ${failuresJson}
 
+# Recent task-level verify misses (live agent turns)
+${taskFailuresJson}
+
+# User feedback signals (scored only — no raw notes)
+${feedbackJson}
+
 # Task
 Propose ONE specific, falsifiable change to the RULE SET that would catch
 more of the failures above. Be conservative: small, targeted changes only.
+You MAY also propose an additive AGENTS.md delta (a short markdown bullet
+or section under "## Verification expectations") when feedback polarity
+suggests process guidance — never rewrite the whole file.
 
 Output JSON only, in this exact shape:
-{ "text": "<one-sentence hypothesis>", "ruleChanges": [ <full new ruleset> ] }
+{ "text": "<one-sentence hypothesis>", "ruleChanges": [ <full new ruleset> ], "agentsMdDelta": "<optional markdown or omit>" }
 
 Constraints:
 - ruleChanges is a FULL new ruleset, not a patch: a list of rule names
@@ -242,6 +310,7 @@ Constraints:
   keep the full set — but you MUST NOT invent new rule names (the
   implementation lives in TypeScript; unknown names are rejected).
 - Each entry has the shape { "name": "<existing rule name>" }.
+- agentsMdDelta (optional): additive markdown only, max ~4000 chars.
 - If you cannot propose a meaningful change, output { "text": "no actionable
   hypothesis", "ruleChanges": [] } and the cycle will be recorded as a no-op.`;
 }
@@ -303,6 +372,17 @@ export function parseHypothesisFromLlm(
         check: existing.check,
       };
     });
+    const rawDelta = (parsed as { agentsMdDelta?: unknown }).agentsMdDelta;
+    if (rawDelta !== undefined) {
+      if (typeof rawDelta !== "string") return null;
+      const agentsMdDelta = rawDelta.trim();
+      // Present but invalid → reject the whole hypothesis (do not
+      // silently drop process guidance while committing rules).
+      if (agentsMdDelta.length === 0 || agentsMdDelta.length > 4_000) {
+        return null;
+      }
+      return { text: parsed.text, ruleChanges: rules, agentsMdDelta };
+    }
     return { text: parsed.text, ruleChanges: rules };
   } catch {
     return null;
@@ -524,6 +604,11 @@ export interface SelfEvolveOptions {
    */
   feedbackProvider?: FeedbackSignalProvider;
   /**
+   * Optional task-level verify-failure journal (post-turn
+   * fail/partial/disputed). Complements scoreboard cycle entries.
+   */
+  taskFailureProvider?: TaskFailureProvider;
+  /**
    * Shadow mode: never commit, always record. v0 ships in
    * shadow mode by default; production turns this off once
    * the scoreboard history is clean.
@@ -534,6 +619,12 @@ export interface SelfEvolveOptions {
    * Default: 20 (per design §13.1).
    */
   recentFailureWindow?: number;
+  /**
+   * Optional owner Ed25519 private PEM. When set, scoreboard
+   * entries are signed `ed25519:<base64>`; otherwise SHA-256
+   * legacy hash (or env-resolved key via `signEntry`).
+   */
+  ownerPrivateKeyPem?: string;
 }
 
 /**
@@ -552,17 +643,13 @@ export interface FeedbackSignalProvider {
       readonly note?: string;
     }>
   >;
-  /**
-   * Shadow mode: never commit, always record. v0 ships in
-   * shadow mode by default; production turns this off once
-   * the scoreboard history is clean.
-   */
-  shadowMode?: boolean;
-  /**
-   * Number of recent failures to feed the hypothesis prompt.
-   * Default: 20 (per design §13.1).
-   */
-  recentFailureWindow?: number;
+}
+
+/** Provider for live post-turn verify misses. */
+export interface TaskFailureProvider {
+  list(opts?: {
+    limit?: number;
+  }): Promise<ReadonlyArray<SelfEvolveTaskFailure>>;
 }
 
 export interface RunOneCycleResult {
@@ -582,10 +669,14 @@ export class SelfEvolve {
   private hypothesisProvider: HypothesisProvider;
   private benchmarkRunner: BenchmarkRunner;
   private feedbackProvider: FeedbackSignalProvider | undefined;
+  private taskFailureProvider: TaskFailureProvider | undefined;
   private shadowMode: boolean;
   private recentFailureWindow: number;
   /** Cap on feedback signals loaded per cycle. */
   private feedbackLimit: number;
+  /** Cap on task-level verify misses loaded per cycle. */
+  private taskFailureLimit: number;
+  private ownerPrivateKeyPem: string | undefined;
 
   constructor(options: SelfEvolveOptions) {
     this.paths = options.paths;
@@ -593,9 +684,41 @@ export class SelfEvolve {
     this.hypothesisProvider = options.hypothesisProvider;
     this.benchmarkRunner = options.benchmarkRunner;
     this.feedbackProvider = options.feedbackProvider;
+    this.taskFailureProvider = options.taskFailureProvider;
     this.shadowMode = options.shadowMode ?? true; // default: shadow mode
     this.recentFailureWindow = options.recentFailureWindow ?? 20;
     this.feedbackLimit = 50;
+    this.taskFailureLimit = 50;
+    this.ownerPrivateKeyPem = options.ownerPrivateKeyPem;
+  }
+
+  /** Sign a scoreboard entry (Ed25519 when key configured). */
+  private async sign(entry: Omit<ScoreboardEntry, "ownerSignature">): Promise<string> {
+    return signEntry(
+      entry,
+      this.ownerPrivateKeyPem !== undefined
+        ? { privateKeyPem: this.ownerPrivateKeyPem }
+        : {},
+    );
+  }
+
+  /** Local rule catalog used for federated name resolution. */
+  getCurrentRules(): ReadonlyArray<VerifierRule> {
+    return this.currentRules;
+  }
+
+  /**
+   * Apply a federated winner after the local gate kept it.
+   * Writes ruleset + optional AGENTS.md delta and updates
+   * the in-memory catalog. Skipped when shadowMode is on.
+   */
+  async applyFederatedWinner(hypothesis: Hypothesis): Promise<void> {
+    if (this.shadowMode) return;
+    await this.commitCandidate(hypothesis.ruleChanges);
+    this.currentRules = hypothesis.ruleChanges;
+    if (hypothesis.agentsMdDelta !== undefined) {
+      await this.commitAgentsMdDelta(hypothesis.agentsMdDelta);
+    }
   }
 
   /**
@@ -626,6 +749,18 @@ export class SelfEvolve {
         return e.messageIndex !== undefined
           ? { ...base, messageIndex: e.messageIndex }
           : base;
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  /** Load recent task-level verify misses (soft-fail). */
+  async loadTaskFailures(): Promise<ReadonlyArray<SelfEvolveTaskFailure>> {
+    if (this.taskFailureProvider === undefined) return [];
+    try {
+      return await this.taskFailureProvider.list({
+        limit: this.taskFailureLimit,
       });
     } catch {
       return [];
@@ -692,16 +827,18 @@ export class SelfEvolve {
       // array and the proposal falls back to recent-failures
       // only, which preserves the pre-feedback behavior.
       const feedbackSignals = await this.loadFeedbackSignals();
+      const recentTaskFailures = await this.loadTaskFailures();
       hypothesis = await this.hypothesisProvider.proposeHypothesis({
         currentRules: this.currentRules,
         recentFailures: recent,
         feedbackSignals,
+        recentTaskFailures,
       });
       if (!hypothesis) {
-        const entry = await this.recordNoOp(version, recent);
         const { readBenchmark } = await import("./storage.js");
         const bench = await readBenchmark(this.paths.benchmark);
         const before = await this.benchmarkRunner.run(this.currentRules, bench);
+        const entry = await this.recordNoOp(version, before);
         return { kept: false, entry, before, after: before };
       }
     }
@@ -729,10 +866,27 @@ export class SelfEvolve {
     // 5. COMMIT / REVERT — federated cycles NEVER commit, even
     //    when the local gate says "kept". Adoption is a separate
     //    step (§13.3).
-    const kept = after.passRate > before.passRate;
+    const rulesImproved = after.passRate > before.passRate;
+    const sameRules =
+      hypothesis.ruleChanges.length === this.currentRules.length &&
+      hypothesis.ruleChanges.every(
+        (r, i) => r.name === this.currentRules[i]?.name,
+      );
+    const agentsOnly =
+      hypothesis.agentsMdDelta !== undefined &&
+      hypothesis.agentsMdDelta.length > 0 &&
+      sameRules &&
+      after.passRate >= before.passRate;
+    const kept = rulesImproved || agentsOnly;
     const isFederated = input.externalHypothesis !== null;
     if (kept && !this.shadowMode && !isFederated) {
-      await this.commitCandidate(hypothesis.ruleChanges);
+      if (rulesImproved || !sameRules) {
+        await this.commitCandidate(hypothesis.ruleChanges);
+        this.currentRules = hypothesis.ruleChanges;
+      }
+      if (hypothesis.agentsMdDelta !== undefined) {
+        await this.commitAgentsMdDelta(hypothesis.agentsMdDelta);
+      }
     }
 
     const rulesetHash = await hashRuleset(
@@ -748,8 +902,12 @@ export class SelfEvolve {
       nRuns: after.nRuns,
       status: kept ? ("kept" as const) : ("reverted" as const),
       createdAt: new Date().toISOString(),
+      ruleNames: hypothesis.ruleChanges.map((r) => r.name),
+      ...(hypothesis.agentsMdDelta !== undefined
+        ? { agentsMdDelta: hypothesis.agentsMdDelta }
+        : {}),
     };
-    const ownerSignature = await signEntry(baseEntry);
+    const ownerSignature = await this.sign(baseEntry);
     const entry: ScoreboardEntry = { ...baseEntry, ownerSignature };
 
     await this.appendEntry(entry);
@@ -798,6 +956,37 @@ export class SelfEvolve {
     const board = await readScoreboard(this.paths.scoreboard);
     if (board.length === 0) return 1;
     return Math.max(...board.map((e) => e.version)) + 1;
+  }
+
+  /**
+   * Append an additive AGENTS.md delta under a managed section.
+   * Creates the file when missing. Never overwrites existing content.
+   */
+  async commitAgentsMdDelta(delta: string): Promise<void> {
+    const trimmed = delta.trim();
+    if (trimmed.length === 0) return;
+    await fs.mkdir(path.dirname(this.paths.agentsMd), { recursive: true });
+    let existing = "";
+    try {
+      existing = await fs.readFile(this.paths.agentsMd, "utf8");
+    } catch {
+      // create new
+    }
+    const marker = "## Verification expectations";
+    const block = `\n\n${marker}\n\n${trimmed}\n`;
+    if (existing.includes(marker)) {
+      await fs.writeFile(
+        this.paths.agentsMd,
+        `${existing.trimEnd()}\n\n${trimmed}\n`,
+        "utf8",
+      );
+    } else {
+      await fs.writeFile(
+        this.paths.agentsMd,
+        existing.length > 0 ? `${existing.trimEnd()}${block}` : block.trimStart(),
+        "utf8",
+      );
+    }
   }
 
   /** Commit a candidate ruleset to the live location. */
@@ -852,7 +1041,7 @@ export class SelfEvolve {
   /** Record a no-op cycle (no actionable hypothesis). */
   private async recordNoOp(
     version: number,
-    _recent: Scoreboard,
+    before: BenchmarkResult,
   ): Promise<ScoreboardEntry> {
     const baseEntry = {
       version,
@@ -860,14 +1049,15 @@ export class SelfEvolve {
       rulesetHash: await hashRuleset(
         this.currentRules.map((r) => ({ name: r.name, description: r.description })),
       ),
-      meanScore: 0,
-      passRateBefore: 0,
-      passRateAfter: 0,
-      nRuns: 0,
+      meanScore: before.meanScore,
+      passRateBefore: before.passRate,
+      passRateAfter: before.passRate,
+      nRuns: before.nRuns,
       status: "reverted" as const,
       createdAt: new Date().toISOString(),
+      ruleNames: this.currentRules.map((r) => r.name),
     };
-    const ownerSignature = await signEntry(baseEntry);
+    const ownerSignature = await this.sign(baseEntry);
     const entry: ScoreboardEntry = { ...baseEntry, ownerSignature };
     await this.appendEntry(entry);
     return entry;
@@ -957,15 +1147,23 @@ export async function loadRulesetFromFile(
 
     const byName = new Map(knownRules.map((r) => [r.name, r]));
     const resolved: VerifierRule[] = [];
+    let droppedUnknown = 0;
     for (const entry of entries) {
-      if (typeof entry !== "object" || entry === null) return null;
+      if (typeof entry !== "object" || entry === null) continue;
       const name = (entry as { name?: unknown }).name;
-      if (typeof name !== "string") return null;
+      if (typeof name !== "string") continue;
       const rule = byName.get(name);
-      if (!rule) return null; // incompatible with the code ruleset
+      if (!rule) {
+        droppedUnknown += 1;
+        continue;
+      }
       resolved.push(rule);
     }
-    return resolved.length > 0 ? resolved : null;
+    // Partial load: keep known rules after a rename/upgrade rather
+    // than silently resetting to DEFAULT_RULES. All-unknown → null.
+    if (resolved.length === 0) return null;
+    void droppedUnknown; // available for future diagnostics
+    return resolved;
   } catch (err) {
     // T1.3: forward the formatVersion mismatch error
     // (re-throw); swallow all other errors (return null).

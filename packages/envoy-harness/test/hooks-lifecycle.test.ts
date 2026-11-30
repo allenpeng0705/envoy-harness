@@ -130,7 +130,6 @@ describe("hook event coverage", () => {
       abortSignal: new AbortController().signal,
       maxSubagents: 8,
       meshSubmitter: undefined,
-      mcpClients: undefined,
       emit: () => undefined,
       noteToolCall: () => undefined,
     });
@@ -263,8 +262,17 @@ describe("SessionStart / SessionEnd / Setup fire end-to-end", () => {
 });
 
 describe("hook context is model-only", () => {
-  it("is hidden from chat transcripts", () => {
+  it("is hidden from chat transcripts", async () => {
+    const { messagesToUiTranscript, isEphemeralUserMessage } = await import(
+      "../src/index.js"
+    );
     const text = renderHookContext("SessionStart", "project rules");
     expect(isHookContextText(text)).toBe(true);
+    const msg = {
+      role: "user" as const,
+      content: [{ type: "text" as const, text }],
+    };
+    expect(isEphemeralUserMessage(msg)).toBe(true);
+    expect(messagesToUiTranscript([msg])).toEqual([]);
   });
 });

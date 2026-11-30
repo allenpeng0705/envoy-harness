@@ -6,6 +6,11 @@
  * If `signal` aborts, unstarted items are skipped. Completed (and still
  * in-flight) work is awaited; the return value contains only defined
  * results in original index order — never sparse holes.
+ *
+ * **Abort + cost:** this helper stops *admission* immediately. Callers
+ * must pass the same `signal` into `fn` (e.g. `submit(input, signal)`)
+ * so in-flight children cancel and the await stays short; otherwise
+ * parent turns wait on children that ignore abort.
  */
 
 export async function mapBoundedParallel<T, R>(

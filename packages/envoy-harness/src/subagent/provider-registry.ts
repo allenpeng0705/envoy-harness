@@ -5,7 +5,18 @@
  * `task` tool and workflow APIs keep a single submit surface.
  */
 
-import type { MeshSubmitter, SubagentInput, SubagentResult } from "./types.js";
+import { supportsContinuable } from "./background.js";
+import type {
+  ContinuableSubmitter,
+  ContinuableSubagentHandle,
+  SubmitContinuableOptions,
+} from "./continuable.js";
+import type {
+  MeshSubmitter,
+  SubagentInput,
+  SubagentRecord,
+  SubagentResult,
+} from "./types.js";
 
 export type SubagentProviderKind = "local" | "peer" | "external";
 
@@ -142,5 +153,58 @@ export class SubagentProviderRegistry implements MeshSubmitter {
     signal: AbortSignal,
   ): Promise<SubagentResult> {
     return this.resolve(input).submitter.submit(input, signal);
+  }
+
+  /**
+   * Used by {@link supportsContinuable}: this registry always defines
+   * continuable methods, but capability is only real when at least one
+   * registered provider can run continuable children.
+   */
+  hasContinuableProvider(): boolean {
+    for (const provider of this.list()) {
+      if (supportsContinuable(provider.submitter)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Continuable spawn — routes like {@link submit}, then requires the
+   * chosen provider's submitter to implement {@link ContinuableSubmitter}.
+   */
+  submitContinuable(
+    input: SubagentInput,
+    options: SubmitContinuableOptions = {},
+  ): ContinuableSubagentHandle {
+    const provider = this.resolve(input);
+    if (!supportsContinuable(provider.submitter)) {
+      throw new SubagentProviderError(
+        `subagent provider '${provider.id}' does not support continuable / background children`,
+        "NO_MATCH",
+      );
+    }
+    return (provider.submitter as unknown as ContinuableSubmitter).submitContinuable(
+      input,
+      options,
+    );
+  }
+
+  getHandle(id: string): ContinuableSubagentHandle | undefined {
+    for (const provider of this.list()) {
+      if (!supportsContinuable(provider.submitter)) continue;
+      const handle = (
+        provider.submitter as unknown as ContinuableSubmitter
+      ).getHandle(id);
+      if (handle !== undefined) return handle;
+    }
+    return undefined;
+  }
+
+  listSubagents(): ReadonlyArray<SubagentRecord> {
+    const out: SubagentRecord[] = [];
+    for (const provider of this.list()) {
+      const list = provider.submitter.listSubagents?.();
+      if (list !== undefined) out.push(...list);
+    }
+    return out;
   }
 }

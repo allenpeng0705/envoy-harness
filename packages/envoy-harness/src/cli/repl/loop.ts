@@ -29,11 +29,8 @@ import * as pathModule from "node:path";
 import { resolveWritableEnvoyStateRoot } from "../../paths/state-root.js";
 import {
   Agent,
-  BUILTIN_TOOLS,
   HookRegistry,
   InMemorySession,
-  JsonLinesTracer,
-  NullTracer,
   createDecisionClient,
   mergeDecisionConfig,
   newSessionId,
@@ -44,9 +41,6 @@ import {
   loadConfigStack,
   systemPromptOptionsFromConfig,
 } from "../../index.js";
-import { wireEnvironmentTools } from "../../environment/index.js";
-import { wireCordisExtensions } from "../../cordis/wire-from-config.js";
-import { wireMcpClientsFromConfig } from "../../mcp/index.js";
 import {
   createReplStdinProvider,
   createUserQuestionService,
@@ -134,7 +128,6 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
   // not been entered yet).
   try {
     const tools = new ToolRegistry();
-    for (const t of BUILTIN_TOOLS) tools.register(t);
     const patchOverrides: import("../../config/schema.js").ConfigLayer = {};
     if (opts.args.configPatch !== undefined) {
       const { parseConfigPatchFragment } = await import(
@@ -165,21 +158,38 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
     }
     // Local binding — do not mutate caller-owned ReplOptions.
     const profileLoader = opts.profileLoader ?? defaultProfileLoader;
-    const mcpWire = await wireMcpClientsFromConfig(
-      configLayer.mcpServers,
+    if (opts.args.permissionPreset !== undefined) {
+      configLayer = {
+        ...configLayer,
+        permissionPreset: opts.args.permissionPreset,
+      };
+    }
+    const { wireDefaultTools } = await import("../run/wire-default-tools.js");
+    const { defaultSessionDir } = await import("../run/helpers.js");
+    const wired = await wireDefaultTools({
       tools,
-    );
-    // Phase C: jobs / web / terminal (Cordis-free L3 ports).
-    const environment = wireEnvironmentTools(tools, {
+      cwd,
+      configLayer,
+      runtimeDefaults: {
+        permissionMode: session.metadata.permissionMode ?? "read-only",
+        ...(configLayer.askForApproval !== undefined
+          ? { askForApproval: configLayer.askForApproval }
+          : opts.args.approval !== undefined
+            ? {
+                askForApproval: opts.args.approval as
+                  | "unless-trusted"
+                  | "on-request"
+                  | "granular"
+                  | "never",
+              }
+            : {}),
+      },
+      sessionDir: defaultSessionDir(opts.args),
       ...(opts.skills !== undefined ? { skills: opts.skills } : {}),
     });
-    const cordisWire = await wireCordisExtensions({
-      plugins: configLayer.cordisPlugins,
-      cwd,
-      tools,
-      environment,
-    });
-    const jobRegistry = cordisWire.jobs;
+    const environment = wired.environment;
+    const mcpWire = wired.mcpWire;
+    const jobRegistry = wired.jobRegistry;
     const hooks = opts.hooks ?? new HookRegistry();
 
     const agentOptions: ConstructorParameters<typeof Agent>[0] = {
@@ -191,12 +201,18 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
       jobRegistry,
       terminalService: environment.terminals,
       skills: environment.skills,
+      enableToolSearch: true,
+      sandboxPolicy: wired.sandboxPolicy,
       ...(mcpWire !== undefined ? { mcpClients: mcpWire.registry } : {}),
       ...(configLayer.shellEnvironmentPolicy !== undefined
         ? { shellEnvironmentPolicy: configLayer.shellEnvironmentPolicy }
         : {}),
       ...(configLayer.askForApproval !== undefined
         ? { approval: configLayer.askForApproval }
+        : {}),
+      ...(wired.autoRun !== undefined ? { autoRun: wired.autoRun } : {}),
+      ...(wired.permissionPreset !== undefined
+        ? { permissionPreset: wired.permissionPreset }
         : {}),
     };
     // Phase G — the REPL's system prompt: AGENTS.md discovery + terminal
@@ -223,6 +239,13 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
     if (opts.args.maxCostUsd !== undefined) {
       agentOptions.maxCostUsd = opts.args.maxCostUsd;
     }
+    if (opts.args.autoCompactThresholdTokens !== undefined) {
+      agentOptions.autoCompactThresholdTokens =
+        opts.args.autoCompactThresholdTokens;
+    }
+    if (opts.args.autoCompactKeepTokens !== undefined) {
+      agentOptions.autoCompactKeepTokens = opts.args.autoCompactKeepTokens;
+    }
     // F-fix: `--approval` was validated by argv but never wired in
     // REPL mode (the one-shot path got this wiring earlier). The
     // agent's `approval === "never"` fail-closed check now works
@@ -234,39 +257,22 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
         | "granular"
         | "never";
     }
-    // R8.2 — align sandbox policy with one-shot / ACP via config layer.
-    {
-      if (opts.args.permissionPreset !== undefined) {
-        configLayer = {
-          ...configLayer,
-          permissionPreset: opts.args.permissionPreset,
-        };
-      }
-      const { resolveAgentRuntimeConfig } = await import("../../config/apply.js");
-      const runtime = resolveAgentRuntimeConfig(cwd, configLayer, {
-        permissionMode: session.metadata.permissionMode ?? "read-only",
-        ...(agentOptions.approval !== undefined
-          ? { askForApproval: agentOptions.approval }
-          : {}),
-      });
-      agentOptions.sandboxPolicy = runtime.sandboxPolicy;
-      if (runtime.autoRun !== undefined) {
-        agentOptions.autoRun = runtime.autoRun;
-      }
-      if (runtime.permissionPreset !== undefined) {
-        agentOptions.permissionPreset = runtime.permissionPreset;
-      }
-    }
     if (opts.lspManager) {
       agentOptions.lspManager = opts.lspManager;
     }
-    // F9.4: when --json is set, wire a JsonLinesTracer to stdout.
-    // The trace events stream alongside the agent's final text;
-    // downstream tools (jq, a viewer) parse the stream.
-    if (opts.args.json) {
-      agentOptions.tracer = new JsonLinesTracer(out);
-    } else {
-      agentOptions.tracer = new NullTracer();
+    // F9.4 + §16: --json / --verbose / --trace-file compose a Tracer.
+    {
+      const { composeCliTracer } = await import("../run/trace-wiring.js");
+      const composed = composeCliTracer({
+        json: opts.args.json === true,
+        verbose: opts.args.verbose === true,
+        ...(opts.args.traceFile !== undefined
+          ? { traceFile: opts.args.traceFile }
+          : {}),
+        stdout: out,
+        stderr: err,
+      });
+      agentOptions.tracer = composed.tracer;
     }
 
     // Phase A / Item 5: build a `UserQuestionService` +
@@ -300,6 +306,7 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
         memoryRoot: process.env["ENVOY_MEMORY_DIR"] ?? "./memories",
       });
     agentOptions.memoryStore = memoryStore;
+    agentOptions.spillStore = wired.spill;
 
     // Late-bound so child spawn inherits the live parent's permission/sandbox.
     const parentRef: { agent?: Agent } = {};
@@ -358,32 +365,29 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
         agentOptions.sandboxExecutor = sandboxExecutor;
       }
     }
+    {
+      const { wireVerifyLayer } = await import("../run/wire-verify-layer.js");
+      const verify = wireVerifyLayer({
+        tools,
+        stateDir: pathModule.join(cwd, ".envoymesh"),
+        sessionId: session.id,
+        model: opts.model,
+        ...(opts.args.provider !== undefined
+          ? { workerProvider: opts.args.provider }
+          : {}),
+      });
+      Object.assign(agentOptions, verify.agentOptions);
+    }
     const agent = new Agent(agentOptions);
     parentRef.agent = agent;
 
-    // Honor Agent.autoRun (from --permission-preset / /preset) the same way
-    // ACP does: PreToolUse ask hook + shouldAskUnderAutoRun. Without this,
-    // safe-only / off are stored but never consulted for tool asks.
+    // Constrain: PreToolUse asks honor autoRun + --approval (ACP parity).
+    // REPL has no interactive askHandler by default → headless deny mapping.
     {
-      const { installToolPermissionAskHook } = await import(
-        "../../protocol/permission-hook.js"
+      const { installCliPermissionAskHook } = await import(
+        "../run/permission-ask-wiring.js"
       );
-      const { shouldAskUnderAutoRun } = await import(
-        "../../permissions/auto-run.js"
-      );
-      installToolPermissionAskHook(agent.hooks, {
-        shouldAsk: (toolName, args) => {
-          const decided = shouldAskUnderAutoRun(
-            agent.autoRun,
-            toolName,
-            args,
-            { workspaceRoot: agent.cwd },
-          );
-          // No autoRun policy → keep legacy REPL behavior (do not force asks).
-          if (decided === undefined) return false;
-          return decided;
-        },
-      });
+      installCliPermissionAskHook(agent, { headlessDenyHandler: true });
     }
 
     // F17.6: extract the sub-agent registry from the
@@ -553,6 +557,24 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
       }
     } finally {
       lineReader.close();
+      // Session-end memory consolidation (opt-out: /memory off or
+      // ENVOY_MEMORY_CONSOLIDATE=0). Best-effort before closing the lease.
+      try {
+        const { maybeConsolidateSessionMemories } = await import(
+          "../../memories/session-end.js"
+        );
+        await maybeConsolidateSessionMemories(agent);
+      } catch {
+        // ignore — exit path must stay reliable
+      }
+      // Spill lifecycle: drop this session's spilled tool output.
+      try {
+        if (agent.spillStore !== undefined) {
+          await agent.spillStore.purgeOwner(agent.getSessionId());
+        }
+      } catch {
+        // ignore
+      }
       // Flush persisted-session writes AND release the write lease. A
       // failure here means the transcript on disk is INCOMPLETE — reporting
       // it is the whole point (silently swallowing it is how a user
@@ -582,8 +604,8 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
       // agent. Errors here are silent (we're at exit;
       // a provider-disposal failure is not actionable).
       disposeUserQuestionsProvider();
-      if (cordisWire.cordisDispose !== undefined) {
-        await cordisWire.cordisDispose().catch(() => undefined);
+      if (wired.cordisDispose !== undefined) {
+        await wired.cordisDispose().catch(() => undefined);
       }
       await environment.dispose().catch(() => undefined);
       if (mcpWire !== undefined) {

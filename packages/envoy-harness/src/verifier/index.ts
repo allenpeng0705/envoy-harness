@@ -2,15 +2,10 @@
  * @envoymesh/envoy-harness — verifier module.
  *
  * Public API:
- * - `runVerifierRules(result, objective, ruleSet)` — run rules.
- * - `combineVerdicts(verdicts)` — combine into one.
- * - `concatText(content)` — concatenate text blocks.
- * - The 6 default rules (kebab-case exports).
- * - `DEFAULT_RULES` — the array of all 6.
- *
- * **Phase 1 scope:** rule engine only. LLM source (§12.3),
- * the 4-source cascade (§12.4), and self-evolution editing the
- * rule set (§13) land in later phases.
+ * - `runVerifierRules` / `combineVerdicts` — rule engine.
+ * - `llmSource` / `runVerifierCascade` — §12.3–12.4 cascade.
+ * - `verifyAfterTurn` — Agent.run post-turn hook.
+ * - `DEFAULT_RULES` + individual rules.
  *
  * **Stability:** rule names are stable identifiers. Adding
  * new rules is additive; removing is a major version bump.
@@ -41,3 +36,47 @@ export {
   type VerifyBudgetSkip,
   type VerifySessionBudgetOptions,
 } from "./budget.js";
+
+export {
+  llmSource,
+  parseVerdictFromLlm,
+  serializeAgentResult,
+  DEFAULT_LLM_VERIFIER_SYSTEM,
+  type LlmSourceInput,
+} from "./source-llm.js";
+
+export {
+  runVerifierCascade,
+  type CrossVerifyFn,
+  type RunVerifierCascadeOptions,
+  type VerifierCascadeResult,
+  type VerifierCascadeSource,
+} from "./cascade.js";
+
+export {
+  verifyAfterTurn,
+  objectiveFromPrompt,
+  type PostTurnVerifyOptions,
+  type PostTurnVerifyOutcome,
+} from "./post-turn.js";
+
+export {
+  createVerifyFailureJournal,
+  sanitizeObjectiveForHypothesize,
+  type VerifyFailureJournal,
+  type VerifyFailureKind,
+  type VerifyFailureRecord,
+} from "./failure-journal.js";
+
+export {
+  createVerifyEscalateHandler,
+  type EscalateNotifyOptions,
+} from "./escalate.js";
+
+export { llmCrossVerify } from "./cross-llm.js";
+
+export {
+  resolveVerifyLlmModel,
+  DEFAULT_VERIFIER_MODELS,
+  type ResolveVerifyLlmModelOptions,
+} from "./resolve-verify-model.js";

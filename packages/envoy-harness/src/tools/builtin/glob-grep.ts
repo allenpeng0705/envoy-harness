@@ -89,6 +89,7 @@ export function makeGlobTool(options: MakeGlobGrepToolsOptions = {}): Tool {
         const s = await options.spill.maybeSpill(full, {
           label: "glob",
           maxInlineChars: 0,
+          ownerSessionId: ctx.session.id,
         });
         body =
           capped.join("\n") +
@@ -189,6 +190,7 @@ export function makeGrepTool(options: MakeGlobGrepToolsOptions = {}): Tool {
         const s = await options.spill.maybeSpill(hits.join("\n"), {
           label: "grep",
           maxInlineChars: 0,
+          ownerSessionId: ctx.session.id,
         });
         spilled = s.spilled;
         note = s.content;

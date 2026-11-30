@@ -481,4 +481,44 @@ describe("Team.runOnce — R4.8 parallel DAG", () => {
     expect(result.agents[0]?.stopReason).toBe("aborted");
     expect(finished).toEqual(["solo:aborted"]);
   });
+
+  it("does not retry when the team abort signal fires", async () => {
+    let calls = 0;
+    const ac = new AbortController();
+    const model: ModelAdapter = {
+      async complete({ signal }): Promise<ModelResponse> {
+        calls += 1;
+        ac.abort("stop team");
+        await new Promise<void>((_resolve, reject) => {
+          const onAbort = (): void => {
+            reject(new Error("aborted"));
+          };
+          if (signal?.aborted) onAbort();
+          else signal?.addEventListener("abort", onAbort, { once: true });
+        });
+        return {
+          content: [{ type: "text", text: "unreachable" }],
+          stopReason: "end_turn",
+        };
+      },
+    };
+    const team = new Team({
+      config: teamConfig([
+        {
+          id: "solo",
+          role: "r",
+          systemPrompt: "sp",
+          objective: "o",
+          dependsOn: [],
+        },
+      ]),
+      model,
+      maxRetries: 3,
+      signal: ac.signal,
+    });
+    const result = await team.runOnce();
+    expect(result.status).toBe("failed");
+    expect(result.error).toMatch(/team aborted/);
+    expect(calls).toBe(1);
+  });
 });

@@ -12,7 +12,6 @@ import * as path from "node:path";
 import {
   Agent,
   attachAcpServer,
-  BUILTIN_TOOLS,
   buildAgentSystemPrompt,
   createAgentSessionBackend,
   createFakeSessionBackend,
@@ -25,24 +24,21 @@ import {
   LocalMemoryStore,
   SessionStore,
   ToolRegistry,
-  wireEnvironmentTools,
-  wireMcpClientsFromConfig,
   type ModelAdapter,
   loadConfigStack,
   mergeDecisionConfig,
-  resolveAgentRuntimeConfig,
   systemPromptOptionsFromConfig,
   type ProtocolSessionBackend,
   VERSION,
 } from "../../index.js";
 import type { ParsedArgs } from "../argv.js";
-import { wireCordisExtensions } from "../../cordis/wire-from-config.js";
 import { CliError } from "./errors.js";
 import { makeEmptyRunResult, resolveModel, defaultSessionDir } from "./helpers.js";
 import { EXIT_USAGE, type RunOptions, type RunResult } from "./types.js";
 import { mergeClusterSeams, wirePeerCluster } from "../../peers/wire-cluster.js";
 import { buildCliLocalMeshSubmitter } from "./build-local-mesh-submitter.js";
 import { applyPowerFeatureFlags } from "./power-flags.js";
+import { wireVerifyLayer } from "./wire-verify-layer.js";
 import { resolveSandboxExecutorFromArgs } from "./sandbox-executor-flag.js";
 
 /** Per-phase model-call budget when `--max-turns` is unset (matches REPL). */
@@ -206,44 +202,49 @@ async function resolveAcpBackend(
     // is never reached. The shared registry is safe to reuse:
     // jobs and terminals are owner-fenced by `session.id`, so
     // two sessions can never see each other's resources.
-    const tools = new ToolRegistry();
-    for (const t of BUILTIN_TOOLS) tools.register(t);
-    const mcpWire = await wireMcpClientsFromConfig(
-      configLayer.mcpServers,
-      tools,
-    );
-    const env = wireEnvironmentTools(tools, {
-      ...(options.skills !== undefined ? { skills: options.skills } : {}),
-    });
-    const cordisWire = await wireCordisExtensions({
-      plugins: configLayer.cordisPlugins,
-      cwd: defaultCwd,
-      tools,
-      environment: env,
-    });
-    const jobRegistry = cordisWire.jobs;
-    const memoryStore = new LocalMemoryStore({
-      memoryRoot:
-        process.env["ENVOY_MEMORY_DIR"] ??
-        path.join(defaultCwd, "memories"),
-    });
     if (parsed.permissionPreset !== undefined) {
       configLayer = {
         ...configLayer,
         permissionPreset: parsed.permissionPreset,
       };
     }
-    const runtime = resolveAgentRuntimeConfig(defaultCwd, configLayer, {
-      permissionMode: parsed.sandbox ?? "workspace-write",
-      ...(parsed.approval !== undefined
-        ? {
-            askForApproval: parsed.approval as
-              | "unless-trusted"
-              | "on-request"
-              | "granular"
-              | "never",
-          }
-        : {}),
+    const tools = new ToolRegistry();
+    const { wireDefaultTools } = await import("./wire-default-tools.js");
+    // Shared registry for the ACP process lifetime; spill isolates by
+    // ctx.session.id at write time. Domain packs follow process config.
+    const wired = await wireDefaultTools({
+      tools,
+      cwd: defaultCwd,
+      configLayer,
+      runtimeDefaults: {
+        permissionMode: parsed.sandbox ?? "workspace-write",
+        ...(parsed.approval !== undefined
+          ? {
+              askForApproval: parsed.approval as
+                | "unless-trusted"
+                | "on-request"
+                | "granular"
+                | "never",
+            }
+          : {}),
+      },
+      sessionDir: parsed.sessionDir ?? defaultSessionDir(parsed),
+      ...(options.skills !== undefined ? { skills: options.skills } : {}),
+    });
+    const env = wired.environment;
+    const mcpWire = wired.mcpWire;
+    const jobRegistry = wired.jobRegistry;
+    const runtime = {
+      permissionMode: wired.permissionMode,
+      askForApproval: wired.askForApproval,
+      sandboxPolicy: wired.sandboxPolicy,
+      autoRun: wired.autoRun,
+      permissionPreset: wired.permissionPreset,
+    };
+    const memoryStore = new LocalMemoryStore({
+      memoryRoot:
+        process.env["ENVOY_MEMORY_DIR"] ??
+        path.join(defaultCwd, "memories"),
     });
     const systemPrompt = await buildAgentSystemPrompt({
       cwd: defaultCwd,
@@ -274,6 +275,69 @@ async function resolveAcpBackend(
           ...(runtime.autoRun !== undefined
             ? { initialAutoRun: runtime.autoRun }
             : {}),
+          // Self-evolution audit trail (distinct from mesh scoreboard/summary).
+          verifierScoreboard: async () => {
+            try {
+              const { readScoreboard } = await import("../../scoreboard/index.js");
+              const board = await readScoreboard(
+                path.join(defaultCwd, ".envoymesh", "verifier-scoreboard.yaml"),
+              );
+              return board.map((e) => ({
+                version: e.version,
+                hypothesis: e.hypothesis,
+                status: e.status,
+                passRateBefore: e.passRateBefore,
+                passRateAfter: e.passRateAfter,
+                meanScore: e.meanScore,
+                nRuns: e.nRuns,
+                rulesetHash: e.rulesetHash,
+                createdAt: e.createdAt,
+                ...(e.ruleNames !== undefined
+                  ? { ruleNames: e.ruleNames }
+                  : {}),
+              }));
+            } catch {
+              return [];
+            }
+          },
+          // Shadow by default — commit requires explicit params.commit=true.
+          runSelfEvolve: async (params) => {
+            const { runSelfEvolveCycle } = await import(
+              "../../scoreboard/run-cycle.js"
+            );
+            const result = await runSelfEvolveCycle({
+              model,
+              cwd: defaultCwd,
+              commit: params?.commit === true,
+              pull: params?.pull === true,
+              ...(params?.peerId !== undefined
+                ? { peerId: params.peerId }
+                : {}),
+            });
+            return {
+              kept: result.kept,
+              version: result.version,
+              hypothesis: result.hypothesis,
+              status: result.status,
+              passRateBefore: result.passRateBefore,
+              passRateAfter: result.passRateAfter,
+              nRuns: result.nRuns,
+              rulesetHash: result.rulesetHash,
+              shadowMode: result.shadowMode,
+              signedWith: result.signedWith,
+              ...(result.federated !== undefined
+                ? {
+                    federated: {
+                      skipped: result.federated.skipped,
+                      adopted: result.federated.adopted,
+                      rulesCommitted: result.federated.rulesCommitted,
+                      rejected: result.federated.rejected,
+                      filtered: result.federated.filtered,
+                    },
+                  }
+                : {}),
+            };
+          },
           // U2 — WebUI Settings / status bar read provider+model from config/get.
           getConfig: () => ({
             version: VERSION,
@@ -321,6 +385,7 @@ async function resolveAcpBackend(
               systemPrompt,
               approval: runtime.askForApproval,
               sandboxPolicy: runtime.sandboxPolicy,
+              enableToolSearch: true,
               ...(runtime.autoRun !== undefined
                 ? { autoRun: runtime.autoRun }
                 : {}),
@@ -328,7 +393,11 @@ async function resolveAcpBackend(
                 ? { permissionPreset: runtime.permissionPreset }
                 : {}),
               memoryStore,
+              spillStore: wired.spill,
               skills: env.skills,
+              ...(mcpWire !== undefined
+                ? { mcpClients: mcpWire.registry }
+                : {}),
               ...(configLayer.shellEnvironmentPolicy !== undefined
                 ? {
                     shellEnvironmentPolicy:
@@ -349,7 +418,6 @@ async function resolveAcpBackend(
                 : {}),
               jobRegistry,
               terminalService: env.terminals,
-              ...(mcpWire !== undefined ? { mcpClients: mcpWire.registry } : {}),
               // Long-run like the REPL: 200 turns/phase and a few continuation
               // phases so a broad "analyze this repo" finishes instead of dying
               // at the Agent default of 50 with a hard throw.
@@ -357,6 +425,15 @@ async function resolveAcpBackend(
               maxContinuationPhases: ACP_DEFAULT_MAX_CONTINUATION_PHASES,
               ...(parsed.maxCostUsd !== undefined
                 ? { maxCostUsd: parsed.maxCostUsd }
+                : {}),
+              ...(parsed.autoCompactThresholdTokens !== undefined
+                ? {
+                    autoCompactThresholdTokens:
+                      parsed.autoCompactThresholdTokens,
+                  }
+                : {}),
+              ...(parsed.autoCompactKeepTokens !== undefined
+                ? { autoCompactKeepTokens: parsed.autoCompactKeepTokens }
                 : {}),
               // R4.1 — host-bridged via session/user_question (TUI answers).
               userQuestions,
@@ -389,6 +466,18 @@ async function resolveAcpBackend(
             if (sandboxExecutor !== undefined) {
               agentOptions.sandboxExecutor = sandboxExecutor;
             }
+            {
+              const verify = wireVerifyLayer({
+                tools,
+                stateDir: path.join(sessionCwd, ".envoymesh"),
+                sessionId,
+                model,
+                ...(parsed.provider !== undefined
+                  ? { workerProvider: parsed.provider }
+                  : {}),
+              });
+              Object.assign(agentOptions, verify.agentOptions);
+            }
             const agent = new Agent(agentOptions);
             parentRef.agent = agent;
             return agent;
@@ -402,8 +491,8 @@ async function resolveAcpBackend(
         if (mcpWire !== undefined) {
           await mcpWire.dispose().catch(() => undefined);
         }
-        if (cordisWire.cordisDispose !== undefined) {
-          await cordisWire.cordisDispose().catch(() => undefined);
+        if (wired.cordisDispose !== undefined) {
+          await wired.cordisDispose().catch(() => undefined);
         }
         await env.dispose().catch(() => undefined);
         if (clusterDispose !== undefined) {

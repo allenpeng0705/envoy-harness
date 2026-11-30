@@ -47,7 +47,9 @@ export type SessionDiagnosticKind =
   /** Parent inbox splice (followup / steer / inject). */
   | "inbox_splice"
   /** Gap 9 — Guardian batch review (forensic; not model context). */
-  | "guardian_review";
+  | "guardian_review"
+  /** Post-turn verifier cascade fired (or budget-skipped). */
+  | "verifier_fired";
 
 /**
  * A bounded, durable record of something that happened *to* the session
@@ -146,6 +148,13 @@ export interface SessionMetadata {
    * Live rehydrate is best-effort; stale entries are marked on open.
    */
   pendingChildren?: ReadonlyArray<PendingChildSnapshot>;
+  /**
+   * R4.2 follow-up — retained context fragments that must survive
+   * compaction and `--resume`. Synced by Agent on retain/clear/compact.
+   */
+  retainedContext?: ReadonlyArray<
+    import("./context/retained.js").RetainedFragment
+  >;
 }
 
 /** One durable inbox entry (text or content blocks). */
@@ -341,6 +350,17 @@ export interface Session {
   ): void;
   /** Gap 1 — recorded events (empty when none / in-memory default). */
   events?(): ReadonlyArray<import("./session/format.js").SessionEventRecord>;
+  /**
+   * v3 — append a typed compaction forensic record
+   * (`_kind: "compaction"`). Optional for lightweight doubles.
+   */
+  recordCompaction?(
+    record: import("./session/format.js").SessionCompactionRecord,
+  ): void;
+  /** v3 — recorded compaction forensics. */
+  compactions?(): ReadonlyArray<
+    import("./session/format.js").SessionCompactionRecord
+  >;
 }
 
 /**
@@ -478,6 +498,8 @@ export class InMemorySession implements Session {
   }
 
   private _events: import("./session/format.js").SessionEventRecord[] = [];
+  private _compactions: import("./session/format.js").SessionCompactionRecord[] =
+    [];
 
   recordEvent(
     event: import("./session/format.js").SessionEventRecord,
@@ -487,6 +509,18 @@ export class InMemorySession implements Session {
 
   events(): ReadonlyArray<import("./session/format.js").SessionEventRecord> {
     return this._events;
+  }
+
+  recordCompaction(
+    record: import("./session/format.js").SessionCompactionRecord,
+  ): void {
+    this._compactions.push(record);
+  }
+
+  compactions(): ReadonlyArray<
+    import("./session/format.js").SessionCompactionRecord
+  > {
+    return this._compactions;
   }
 
   /** No-op: nothing to flush for an in-memory session. */

@@ -46,6 +46,10 @@ import type {
 import type { SandboxExecutor } from "../sandbox/types.js";
 import type { TraceEvent } from "../trace/index.js";
 import type { MeshSubmitter } from "../subagent/index.js";
+import {
+  estimateFanOutChildren,
+  type FanOutRegistry,
+} from "../subagent/fan-out.js";
 // T3.12: import the constant rather than hardcoding
 // the `"mcp__"` prefix literal in the routing check
 // (the audit-pass #2 finding). If MCP_TOOL_PREFIX
@@ -62,7 +66,6 @@ import {
   firePermissionRequest,
   fireSubagentStop,
 } from "../hooks/lifecycle.js";
-import { executeMcpCall } from "./mcp-call.js";
 import { runWithToolTimeout } from "./tool-timeout.js";
 import { inferToolNameFromArgs } from "./tool-name-inference.js";
 import {
@@ -84,6 +87,71 @@ export {
   type ToolResultSink,
 } from "./tool-scheduler.js";
 export { inferToolNameFromArgs } from "./tool-name-inference.js";
+
+/**
+ * Best-effort planned child count for a `task` / `workflow` tool call.
+ * Uses `tasks[]` length when present; expands host fan-out (dynamic
+ * count / expand / one nested tier) when a registry is provided.
+ * Workflow never fan-outs — count is always `tasks.length`.
+ */
+export function estimateSubagentChildren(
+  call: Extract<ContentBlock, { type: "tool_call" }>,
+  fanOut?: FanOutRegistry,
+): number {
+  if (call.name !== "task" && call.name !== "workflow") return 0;
+  const args = call.args;
+  if (args === null || typeof args !== "object" || Array.isArray(args)) {
+    return call.name === "task" ? 1 : 0;
+  }
+  const a = args as {
+    tasks?: Array<{
+      capability_tag?: string;
+      objective?: string;
+      cost_ceiling_usd?: number;
+      deadline_ms?: number;
+    }>;
+    capability_tag?: string;
+    objective?: string;
+    cost_ceiling_usd?: number;
+    deadline_ms?: number;
+  };
+
+  const countFor = (
+    tag: string | undefined,
+    objective: string,
+    cost: number,
+    deadline: number,
+  ): number => {
+    if (tag === undefined || fanOut === undefined) return 1;
+    return estimateFanOutChildren(fanOut, {
+      capabilityTag: tag,
+      objective,
+      costCeilingUsd: cost,
+      deadlineMs: deadline,
+    });
+  };
+
+  if (Array.isArray(a.tasks) && a.tasks.length > 0) {
+    if (call.name === "workflow") return a.tasks.length;
+    let n = 0;
+    for (const t of a.tasks) {
+      n += countFor(
+        t.capability_tag ?? a.capability_tag,
+        t.objective ?? a.objective ?? "x",
+        t.cost_ceiling_usd ?? a.cost_ceiling_usd ?? 1,
+        t.deadline_ms ?? a.deadline_ms ?? 1_000,
+      );
+    }
+    return n;
+  }
+  if (call.name === "workflow") return 0;
+  return countFor(
+    a.capability_tag,
+    a.objective ?? "x",
+    a.cost_ceiling_usd ?? 1,
+    a.deadline_ms ?? 1_000,
+  );
+}
 
 /**
  * The dependencies ToolExecutor reads from the
@@ -158,6 +226,11 @@ export interface ToolExecutorContext {
   /** F10.1: the mesh submitter. Drives the parallel-fan-out detection. */
   readonly meshSubmitter: MeshSubmitter | undefined;
   /**
+   * F10.4 — host fan-out registry. Used by the per-turn child planner
+   * so fan-out expansion is included in the maxSubagents sum.
+   */
+  readonly fanOutRegistry?: FanOutRegistry;
+  /**
    * T3.3: the MCP client registry. When a tool call's
    * name starts with `mcp__`, the executor routes it
    * to the matching client (parsed via
@@ -165,7 +238,6 @@ export interface ToolExecutorContext {
    * calls fail with "unknown tool" (the same as a
    * missing built-in tool).
    */
-  readonly mcpClients: import("../mcp/index.js").McpClientRegistry | undefined;
   /**
    * R4.14b — optional exec-world for FS/shell tools (peer-targeted).
    */
@@ -309,25 +381,31 @@ export class ToolExecutor {
       }
     }
 
-    // Count cap on `task` calls in this batch (unchanged semantics for
-    // all-task turns; also applies when mixed with other tools).
-    const taskCalls = calls.filter((c) => c.name === "task");
-    if (
-      this.ctx.meshSubmitter !== undefined &&
-      taskCalls.length > this.ctx.maxSubagents
-    ) {
-      for (const call of taskCalls) {
-        this.appendToolResult(
-          call.id,
-          `maxSubagents reached: ${taskCalls.length} task calls in one turn (cap is ${this.ctx.maxSubagents}). Refused.`,
-          true,
-        );
+    // Per-turn child cap: sum planned children across `task` + `workflow`
+    // (including `tasks[]` batch size), not merely the number of tool calls.
+    if (this.ctx.meshSubmitter !== undefined) {
+      const spawnCalls = calls.filter(
+        (c) => c.name === "task" || c.name === "workflow",
+      );
+      let planned = 0;
+      for (const call of spawnCalls) {
+        planned += estimateSubagentChildren(call, this.ctx.fanOutRegistry);
       }
-      // Still run non-task calls via barriers below.
-      const nonTask = calls.filter((c) => c.name !== "task");
-      if (nonTask.length === 0) return;
-      await this.executeManyBarriers(nonTask, iteration);
-      return;
+      if (planned > this.ctx.maxSubagents) {
+        for (const call of spawnCalls) {
+          this.appendToolResult(
+            call.id,
+            `maxSubagents reached: ${planned} sub-agents requested in one turn (cap is ${this.ctx.maxSubagents}). Refused.`,
+            true,
+          );
+        }
+        const nonSpawn = calls.filter(
+          (c) => c.name !== "task" && c.name !== "workflow",
+        );
+        if (nonSpawn.length === 0) return;
+        await this.executeManyBarriers(nonSpawn, iteration);
+        return;
+      }
     }
 
     await this.executeManyBarriers(calls, iteration);
@@ -678,22 +756,32 @@ export class ToolExecutor {
       call = { ...call, args: preDecision.modified };
     }
 
-    // T3.3 + T3.12: MCP routing. When the call name
-    // starts with MCP_TOOL_PREFIX AND the tool is not
-    // registered in the ToolRegistry (the
-    // `registerMcpTools` bridge), route to the matching
-    // client directly. A registry-registered MCP tool
-    // flows through the normal path so envoy's hooks,
-    // arg validation, and permissions govern it.
+    // MCP tools must be registered via `registerMcpTools` so
+    // hooks / zod / permissions apply. Unregistered mcp__* names
+    // are refused (no silent client fallback).
     if (isMcpCall && tool === undefined) {
-      await executeMcpCall(call, iteration, {
-        mcpClients: this.ctx.mcpClients,
-        emit: (event) => this.ctx.emit(event),
-        commit,
-        firePostToolUse: (c, r) => this.firePostToolUse(c, r),
-        ...(this.ctx.emitToolOutput !== undefined
-          ? { emitToolOutput: this.ctx.emitToolOutput }
-          : {}),
+      this.ctx.emit({
+        kind: "tool_call",
+        ts: new Date().toISOString(),
+        iteration,
+        call,
+      });
+      const denial =
+        `mcp tool not registered: ${call.name} ` +
+        `(configure mcp_servers and await bridge registration)`;
+      commit(call.id, denial, true);
+      this.ctx.emit({
+        kind: "tool_result",
+        ts: new Date().toISOString(),
+        iteration,
+        callId: call.id,
+        toolName: call.name,
+        result: {
+          content: denial,
+          isError: true,
+          meta: { mcp: { server: "unknown", tool: call.name } },
+        },
+        durationMs: 0,
       });
       return;
     }

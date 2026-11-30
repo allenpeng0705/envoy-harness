@@ -2,6 +2,7 @@
  * Flatten persisted transcript messages into UI-friendly rows for WebUI/TUI.
  */
 
+import { isEphemeralUserMessage } from "../context/ephemeral-user-context.js";
 import {
   multimodalToolContentToText,
   normalizeToolResultContent,
@@ -69,6 +70,17 @@ export function messagesToUiTranscript(
 ): ProtocolUiMessage[] {
   const out: ProtocolUiMessage[] = [];
   for (const m of messages) {
+    // Hook context / retained / settlement / skill catalog / summaries — model-only.
+    if (isEphemeralUserMessage(m)) continue;
+    // Retained block uses a different marker than isEphemeralUserContextText.
+    if (
+      m.role === "user" &&
+      m.content.length === 1 &&
+      m.content[0]?.type === "text" &&
+      m.content[0].text.startsWith("RETAINED CONTEXT")
+    ) {
+      continue;
+    }
     const parts: string[] = [];
     const images: ProtocolUiImage[] = [];
     for (const block of m.content) {

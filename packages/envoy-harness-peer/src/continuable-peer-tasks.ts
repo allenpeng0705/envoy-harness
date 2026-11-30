@@ -282,13 +282,16 @@ export class PeerContinuableTaskRegistry {
         result: executeResult,
         objective,
       });
-      budget?.consume();
       return {
         result: executeResult,
         verdict: combinePeerVerdicts(verdicts),
       };
     } catch {
       return { result: executeResult };
+    } finally {
+      // Match peer/submit: reserved verifies count even on throw
+      // so failures cannot amplify unlimited LLM retries.
+      budget?.consume();
     }
   }
 

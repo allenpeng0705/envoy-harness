@@ -111,7 +111,13 @@ export const SandboxBackendSchema = z.enum([
   "darwin-sandbox",
   "windows-sandbox",
   "process-fs-namespace",
-  "none", // PermissionMode=DangerFullAccess only
+  "none", // PermissionMode=DangerFullAccess only (or explicit opt-out)
+  /**
+   * Resolve to the platform kernel sandbox at executor time
+   * (landlock / seatbelt / windows-sandbox); falls back to noop
+   * when the backend is unusable on this host.
+   */
+  "auto",
 ]);
 export type SandboxBackend = z.infer<typeof SandboxBackendSchema>;
 

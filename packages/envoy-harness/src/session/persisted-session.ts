@@ -12,6 +12,9 @@ function serializeSession(
   generation: number,
   messages: ReadonlyArray<Message>,
   events: ReadonlyArray<import("./format.js").SessionEventRecord> = [],
+  compactions: ReadonlyArray<
+    import("./format.js").SessionCompactionRecord
+  > = [],
 ): string {
   const header: PersistedHeader = {
     _kind: "header",
@@ -23,6 +26,7 @@ function serializeSession(
   const lines = [JSON.stringify(header)];
   for (const m of messages) lines.push(JSON.stringify(m));
   for (const e of events) lines.push(JSON.stringify(e));
+  for (const c of compactions) lines.push(JSON.stringify(c));
   return `${lines.join("\n")}\n`;
 }
 
@@ -99,9 +103,11 @@ import {
 import {
   PERSISTED_SESSION_FORMAT_VERSION,
   buildCreateHeader,
+  isSessionCompactionRecord,
   isSessionEventRecord,
   resolveHeaderFormatVersion,
   type PersistedHeader,
+  type SessionCompactionRecord,
   type SessionEventRecord,
 } from "./format.js";
 import {
@@ -165,6 +171,8 @@ export class PersistedSession implements Session {
   private _messages: Message[] = [];
   /** Gap 1 — durable forensic events (not model transcript). */
   private _events: SessionEventRecord[] = [];
+  /** v3 — typed compaction forensic records (not model transcript). */
+  private _compactions: SessionCompactionRecord[] = [];
   /**
    * Absolute path of the JSONL file backing this session. Public because
    * hosts need it for `--resume`, the session picker, and `doctor`.
@@ -349,13 +357,17 @@ export class PersistedSession implements Session {
       formatVersion,
       generation,
     );
-    // Lines 2..N: messages and Gap-1 `_kind: "event"` records.
+    // Lines 2..N: messages, Gap-1 `_kind: "event"`, v3 `_kind: "compaction"`.
     for (let i = 1; i < lines.length; i++) {
       const line = lines[i]!;
       try {
         const parsed = JSON.parse(line) as unknown;
         if (isSessionEventRecord(parsed)) {
           session._events.push(parsed);
+          continue;
+        }
+        if (isSessionCompactionRecord(parsed)) {
+          session._compactions.push(parsed);
           continue;
         }
         if (
@@ -406,6 +418,7 @@ export class PersistedSession implements Session {
             session.generation,
             session._messages,
             session._events,
+            session._compactions,
           ),
         );
         await session.writer.flush();
@@ -472,6 +485,7 @@ export class PersistedSession implements Session {
       this.generation,
       this._messages,
       this._events,
+      this._compactions,
     );
   }
 
@@ -631,6 +645,28 @@ export class PersistedSession implements Session {
 
   events(): ReadonlyArray<SessionEventRecord> {
     return this._events;
+  }
+
+  /**
+   * v3 — append a typed compaction forensic record.
+   * Prefer this over `recordEvent({ kind: "compact" })` for new code.
+   *
+   * When the on-disk header is still v1/v2, bump to v3 first so the
+   * file never mixes a pre-v3 header with `_kind:"compaction"` lines.
+   */
+  recordCompaction(record: SessionCompactionRecord): void {
+    if (this.formatVersion < 3) {
+      this.formatVersion = 3;
+      if (this.generation < 1) this.generation = 1;
+      // Header bump must land before the compaction line.
+      this.rewriteHeader();
+    }
+    this._compactions.push(record);
+    this.writer.append(JSON.stringify(record));
+  }
+
+  compactions(): ReadonlyArray<SessionCompactionRecord> {
+    return this._compactions;
   }
 
   /**

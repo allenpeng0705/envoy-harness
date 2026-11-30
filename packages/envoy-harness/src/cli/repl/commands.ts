@@ -285,9 +285,11 @@ const costCommand: ReplCommand = {
   description: "print accumulated cost + token usage",
   handler(_args, ctx) {
     const t = ctx.agent.getCost();
+    const cache =
+      t.cacheReadTokens > 0 ? ` | cache: ${t.cacheReadTokens}` : "";
     ctx.stdout.write(
       `cost: $${t.costUsd.toFixed(4)} ` +
-        `| in: ${t.inputTokens} | out: ${t.outputTokens} ` +
+        `| in: ${t.inputTokens} | out: ${t.outputTokens}${cache} ` +
         `| turns: ${ctx.turns}\n`,
     );
   },

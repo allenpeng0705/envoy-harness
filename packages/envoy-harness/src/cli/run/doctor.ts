@@ -4,6 +4,7 @@
 
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as path from "node:path";
 
 import { loadConfig, resolveConfigPath } from "../../config/index.js";
 import {
@@ -193,6 +194,40 @@ export async function runDoctorChecks(
   });
 
   // Wave 1–4 power modules — importability (not a live LLM probe).
+  // §16 telemetry: module must load; default trace dir must be writable.
+  try {
+    await import("../../trace/telemetry.js");
+    const { resolveWritableEnvoyStateRoot } = await import(
+      "../../paths/state-root.js"
+    );
+    const traceDir = path.join(resolveWritableEnvoyStateRoot(), "traces");
+    try {
+      fs.mkdirSync(traceDir, { recursive: true });
+      const probe = path.join(traceDir, `.doctor-write-${process.pid}`);
+      fs.writeFileSync(probe, "ok");
+      fs.unlinkSync(probe);
+      checks.push({
+        name: "telemetry",
+        ok: true,
+        detail: `module loadable; writable ${traceDir}`,
+      });
+    } catch (err) {
+      checks.push({
+        name: "telemetry",
+        ok: false,
+        detail: `module loadable; not writable ${traceDir}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      });
+    }
+  } catch (err) {
+    checks.push({
+      name: "telemetry",
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+
   try {
     await import("../../tools/run-code.js");
     checks.push({ name: "run_code", ok: true, detail: "module loadable" });

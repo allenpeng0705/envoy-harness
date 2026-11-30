@@ -79,6 +79,20 @@ export class RetainedContextStore {
     this.items.length = 0;
   }
 
+  /** Durable snapshot for session metadata / `--resume`. */
+  toSnapshot(): ReadonlyArray<RetainedFragment> {
+    return this.items.map((i) => ({ ...i }));
+  }
+
+  /** Restore from a prior {@link toSnapshot} (replaces current items). */
+  loadSnapshot(items: ReadonlyArray<RetainedFragment>): void {
+    this.items.length = 0;
+    for (const item of items) {
+      this.items.push({ ...item });
+    }
+    this.evictToBudget();
+  }
+
   estimatedTokens(): number {
     return this.items.reduce((n, i) => n + i.estimatedTokens, 0);
   }

@@ -86,7 +86,11 @@ export interface ProtocolActivityEvent {
     | "tool_result"
     | "tool_progress"
     | "agent_end"
-    | "error";
+    | "error"
+    | "cost_snapshot"
+    | "context_compact"
+    | "verifier_fired"
+    | "orchestration";
   ts: string;
   subagentOf?: string;
   /** Human-readable one-liner for terminals. */
@@ -171,6 +175,46 @@ export interface ProtocolScoreboardEntry {
   passCount: number;
   failCount: number;
   partialCount: number;
+}
+
+/**
+ * `verifier/scoreboard`: self-evolution audit trail
+ * (distinct from mesh peer reputation above).
+ */
+export interface ProtocolVerifierScoreboardEntry {
+  version: number;
+  hypothesis: string;
+  status: "kept" | "reverted";
+  passRateBefore: number;
+  passRateAfter: number;
+  meanScore: number;
+  nRuns: number;
+  rulesetHash: string;
+  createdAt: string;
+  ruleNames?: ReadonlyArray<string>;
+}
+
+/** `self-evolve/run` result. */
+export interface ProtocolSelfEvolveResult {
+  kept: boolean;
+  version: number;
+  hypothesis: string;
+  status: "kept" | "reverted";
+  passRateBefore: number;
+  passRateAfter: number;
+  nRuns: number;
+  rulesetHash: string;
+  shadowMode: boolean;
+  signedWith: "ed25519" | "sha256";
+  federated?: {
+    skipped: boolean;
+    /** Local gate kept the candidate. */
+    adopted: number;
+    /** Rules actually written (only when commit=true). */
+    rulesCommitted: number;
+    rejected: number;
+    filtered: number;
+  };
 }
 
 /** U3 — one discovery/lifecycle event pushed to subscribed clients. */
@@ -265,6 +309,23 @@ export interface ProtocolSessionBackend {
   teamJobs?(): ReadonlyArray<ProtocolTeamJob>;
   /** U1 — the host's peer reputation scoreboard. Optional. */
   scoreboardSummary?(): ReadonlyArray<ProtocolScoreboardEntry>;
+  /**
+   * Self-evolution verifier scoreboard (`verifier-scoreboard.yaml`),
+   * not mesh peer reputation. Optional.
+   */
+  verifierScoreboard?():
+    | ReadonlyArray<ProtocolVerifierScoreboardEntry>
+    | Promise<ReadonlyArray<ProtocolVerifierScoreboardEntry>>;
+  /**
+   * `self-evolve/run` — one 5-step cycle. Defaults to shadow
+   * mode (`commit` false) so remote clients cannot rewrite
+   * rules without an explicit opt-in.
+   */
+  runSelfEvolve?(params?: {
+    commit?: boolean;
+    pull?: boolean;
+    peerId?: string;
+  }): Promise<ProtocolSelfEvolveResult>;
   /**
    * U3 — subscribe to discovery/lifecycle events. Returns an
    * unsubscribe function (or undefined when the backend doesn't
@@ -529,7 +590,7 @@ export interface ProtocolSessionBackend {
   /** Memory store ops (`/memory`). */
   sessionMemory?(params: {
     sessionId: string;
-    op: "list" | "read" | "add";
+    op: "list" | "read" | "add" | "consolidate" | "pin" | "off";
     name?: string;
     body?: string;
   }): Promise<ProtocolGitResult>;

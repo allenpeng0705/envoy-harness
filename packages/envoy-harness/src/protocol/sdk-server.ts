@@ -347,6 +347,29 @@ export function attachSdkServer(options: SdkServerOptions): () => void {
       case "scoreboard/summary":
         return { entries: backend.scoreboardSummary?.() ?? [] };
 
+      case "verifier/scoreboard": {
+        const entries = (await backend.verifierScoreboard?.()) ?? [];
+        return { entries };
+      }
+
+      case "self-evolve/run": {
+        if (backend.runSelfEvolve === undefined) {
+          throw new JsonRpcError(
+            "self-evolve/run is not available on this host",
+            JsonRpcErrorCode.METHOD_NOT_FOUND,
+          );
+        }
+        const p =
+          params !== null && typeof params === "object"
+            ? (params as Record<string, unknown>)
+            : {};
+        return backend.runSelfEvolve({
+          ...(typeof p["commit"] === "boolean" ? { commit: p["commit"] } : {}),
+          ...(typeof p["pull"] === "boolean" ? { pull: p["pull"] } : {}),
+          ...(typeof p["peerId"] === "string" ? { peerId: p["peerId"] } : {}),
+        });
+      }
+
       case "discovery/subscribe":
         if (backend.subscribeDiscovery === undefined) {
           return { subscribed: false };
@@ -751,7 +774,7 @@ function parseSdkSetModeParams(params: unknown): {
 
 function parseSdkMemoryParams(params: unknown): {
   sessionId: string;
-  op: "list" | "read" | "add";
+  op: "list" | "read" | "add" | "consolidate" | "pin" | "off";
   name?: string;
   body?: string;
 } {

@@ -1,8 +1,11 @@
 /**
- * R4.3 — explicit adjacent-successor session migrations.
+ * Explicit adjacent-successor session migrations.
  *
  * `PersistedSession.open` never rewrites the file. Callers that need
- * v2 must invoke {@link migrateSessionFile} first.
+ * the current writer version must invoke {@link migrateSessionFile}
+ * (one step) or {@link migrateSessionFileToLatest} (loop).
+ *
+ * Steps: v1 → v2 (generation), v2 → v3 (typed compaction records).
  */
 
 import { promises as fs } from "node:fs";
@@ -22,13 +25,13 @@ export interface MigrateSessionFileResult {
 }
 
 export interface MigrateSessionFileOptions {
-  /** Keep a `.v1.bak` copy of the pre-migration file. Default true. */
+  /** Keep a `.vN.bak` copy of the pre-migration file. Default true. */
   backup?: boolean;
 }
 
 /**
- * Migrate a session JSONL file from v1 → v2 (adjacent only).
- * Idempotent guard: already-v2 throws.
+ * Migrate a session JSONL file one adjacent step toward the current
+ * writer version. Idempotent guard: already-current throws.
  */
 export async function migrateSessionFile(
   filePath: string,
@@ -50,18 +53,24 @@ export async function migrateSessionFile(
       `already format version ${fromVersion}; nothing to migrate`,
     );
   }
-  if (fromVersion !== 1) {
+  const toVersion = fromVersion + 1;
+  if (toVersion > PERSISTED_SESSION_FORMAT_VERSION) {
     throw new Error(
       `no adjacent migration from formatVersion ${fromVersion} ` +
         `to ${PERSISTED_SESSION_FORMAT_VERSION}`,
     );
   }
 
+  const generation =
+    typeof header.generation === "number" && header.generation >= 1
+      ? header.generation
+      : 1;
+
   const nextHeader: PersistedHeader = {
     ...header,
-    formatVersion: 2,
-    generation: 1,
+    formatVersion: toVersion,
     migratedFrom: { formatVersion: fromVersion },
+    ...(toVersion >= 2 ? { generation } : {}),
   };
 
   const tmpPath = `${filePath}.migrate-${process.pid}.tmp`;
@@ -77,8 +86,37 @@ export async function migrateSessionFile(
 
   return {
     fromVersion,
-    toVersion: 2,
-    generation: 1,
+    toVersion,
+    generation: nextHeader.generation ?? 1,
     filePath: path.resolve(filePath),
   };
+}
+
+/**
+ * Migrate repeatedly until the file is at
+ * {@link PERSISTED_SESSION_FORMAT_VERSION}.
+ */
+export async function migrateSessionFileToLatest(
+  filePath: string,
+  options: MigrateSessionFileOptions = {},
+): Promise<MigrateSessionFileResult[]> {
+  const steps: MigrateSessionFileResult[] = [];
+  for (;;) {
+    const raw = await fs.readFile(filePath, "utf-8");
+    const first = raw.split("\n").find((l) => l.length > 0);
+    if (first === undefined) {
+      throw new Error(`empty session file: ${filePath}`);
+    }
+    const header = JSON.parse(first) as PersistedHeader;
+    const ver = resolveHeaderFormatVersion(header);
+    if (ver === PERSISTED_SESSION_FORMAT_VERSION) {
+      if (steps.length === 0) {
+        throw new Error(
+          `already format version ${ver}; nothing to migrate`,
+        );
+      }
+      return steps;
+    }
+    steps.push(await migrateSessionFile(filePath, options));
+  }
 }

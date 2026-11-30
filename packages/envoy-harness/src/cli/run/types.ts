@@ -133,6 +133,8 @@ export interface SelfEvolveRunResult {
     skipped: boolean;
     /** Number of candidates that passed the local gate. */
     adopted: number;
+    /** Number actually written to verifier-rules.json (commit only). */
+    rulesCommitted: number;
     /** Number of candidates that failed the local gate. */
     rejected: number;
     /** Number of candidates filtered out before the gate. */
@@ -169,6 +171,18 @@ export interface DoctorRunResult {
   }>;
 }
 
+/** Result of `envoy-harness scoreboard show`. */
+export interface ScoreboardShowResult {
+  subcommand: "scoreboard";
+  action: "show";
+  scoreboardPath: string;
+  adoptionsPath: string;
+  entryCount: number;
+  adoptionCount: number;
+  kept: number;
+  reverted: number;
+}
+
 export interface TuiRunResult {
   subcommand: "tui";
 }
@@ -182,6 +196,7 @@ export type CliRunResult =
   | SelfEvolveRunResult
   | TeamRunResult
   | DoctorRunResult
+  | ScoreboardShowResult
   | TuiRunResult
   | WebRunResult;
 

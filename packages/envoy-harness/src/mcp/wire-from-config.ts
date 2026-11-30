@@ -38,6 +38,7 @@ function childToStdioProcess(child: ChildProcess): McpStdioProcess {
 export async function wireMcpClientsFromConfig(
   servers: ConfigLayer["mcpServers"],
   tools: ToolRegistry,
+  options?: { deferred?: boolean },
 ): Promise<WiredMcpClients | undefined> {
   if (servers === undefined || servers.length === 0) {
     return undefined;
@@ -71,7 +72,9 @@ export async function wireMcpClientsFromConfig(
     return undefined;
   }
 
-  const bridge = await registerMcpTools(tools, registry);
+  const bridge = await registerMcpTools(tools, registry, {
+    ...(options?.deferred !== undefined ? { deferred: options.deferred } : {}),
+  });
   for (const err of bridge.errors) {
     console.warn(
       `envoy-harness: MCP server "${err.server}" listTools failed: ${err.error}`,

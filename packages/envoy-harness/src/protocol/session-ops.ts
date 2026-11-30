@@ -84,14 +84,26 @@ function extractText(content: ReadonlyArray<ContentBlock>): string {
     .trim();
 }
 
-/** LLM summarizer for compact --summarize (REPL parity). */
+/**
+ * LLM summarizer for compact --summarize / auto-compact escalate.
+ * Bills `usage` into the agent's CostTracker and emits `cost_snapshot`
+ * so summarization cannot burn unbounded spend off the books.
+ */
 export async function summarizeDroppedMessages(
   agent: Agent,
   dropped: ReadonlyArray<Message>,
 ): Promise<string> {
-  const text = dropped
+  const { formatDroppedOutline, scoreCompactionSummary } = await import(
+    "../agent/compact-quality.js"
+  );
+  const outline = formatDroppedOutline(dropped, agent.session.id);
+  const body = dropped
     .map((m) => `${m.role}: ${JSON.stringify(m.content)}`)
     .join("\n");
+  const text =
+    outline.length > 0
+      ? `${outline}\n\nDropped messages:\n${body}`
+      : body;
   const result = await agent.getModel().complete({
     messages: [
       {
@@ -102,7 +114,50 @@ export async function summarizeDroppedMessages(
     ],
     tools: [],
   });
-  return extractText(result.content);
+  if (result.usage) {
+    agent.costTracker.addUsage(
+      {
+        inputTokens: result.usage.inputTokens,
+        outputTokens: result.usage.outputTokens,
+        ...(result.usage.cacheReadTokens !== undefined
+          ? { cacheReadTokens: result.usage.cacheReadTokens }
+          : {}),
+      },
+      result.model,
+    );
+    const total = agent.costTracker.total();
+    const level = agent.costTracker.snapshotLevel();
+    agent.emit({
+      kind: "cost_snapshot",
+      ts: new Date().toISOString(),
+      spentUsd: total.costUsd,
+      ...(agent.maxCostUsd !== undefined
+        ? { ceilingUsd: agent.maxCostUsd }
+        : {}),
+      ...(agent.warnAtUsd !== undefined ? { warnAtUsd: agent.warnAtUsd } : {}),
+      level,
+      inputTokens: total.inputTokens,
+      outputTokens: total.outputTokens,
+      ...(total.cacheReadTokens > 0
+        ? { cacheReadTokens: total.cacheReadTokens }
+        : {}),
+    });
+  }
+  const summary = extractText(result.content);
+  // Continuity gate: refuse empty-feeling summaries that drop distinctive tokens.
+  if (summary.trim().length > 0 && dropped.length > 0) {
+    const scored = scoreCompactionSummary(dropped, summary);
+    if (!scored.ok) {
+      throw new Error(
+        `compaction summary failed quality gate ` +
+          `(score=${scored.score.toFixed(3)}, ` +
+          `covered=${scored.coveredTokens}/${scored.totalTokens})`,
+      );
+    }
+    // Surface score for v3 forensic `recordCompaction` via #postCompact.
+    agent.lastCompactionScore = scored.score;
+  }
+  return summary;
 }
 
 /** Model review of git diff (REPL /review parity). */
@@ -392,9 +447,10 @@ export function subagentRecordsToWire(
 
 export async function runMemoryOp(
   store: MemoryStore,
-  op: "list" | "read" | "add",
+  op: "list" | "read" | "add" | "consolidate" | "pin" | "off",
   name?: string,
   body?: string,
+  agent?: Agent,
 ): Promise<string> {
   switch (op) {
     case "list": {
@@ -428,6 +484,41 @@ export async function runMemoryOp(
         body,
       });
       return `added: ${name}`;
+    }
+    case "off": {
+      if (agent === undefined) {
+        throw new Error("off requires a live agent");
+      }
+      agent.consolidateMemoriesOnEnd = false;
+      return "memory consolidation disabled for this session";
+    }
+    case "pin": {
+      if (agent === undefined) {
+        throw new Error("pin requires a live agent");
+      }
+      const r = await agent.promoteRetainedToMemory(
+        name !== undefined ? { id: name } : undefined,
+      );
+      if (r.promoted.length === 0) return "(no retained fragments to pin)";
+      return `pinned: ${r.promoted.join(", ")}`;
+    }
+    case "consolidate": {
+      if (agent === undefined) {
+        throw new Error("consolidate requires a live agent");
+      }
+      const { consolidateMemories, extractMemoriesWithModel } = await import(
+        "../memories/index.js"
+      );
+      agent.memoriesConsolidated = false;
+      const r = await consolidateMemories(store, agent.session.messages, {
+        extract: (msgs) =>
+          extractMemoriesWithModel(agent, msgs as ReadonlyArray<Message>),
+      });
+      agent.memoriesConsolidated = true;
+      return (
+        `consolidated: added ${r.added.length}, ` +
+        `duplicates ${r.duplicates.length}, rejected ${r.rejected.length}`
+      );
     }
     default:
       throw new Error(`unknown memory op: ${op}`);

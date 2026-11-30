@@ -250,6 +250,11 @@ export interface SubagentRecord {
    * process restart unless the live handle matches.
    */
   generation?: number;
+  /**
+   * Parent session that spawned this child. Used for steerable
+   * control ownership (FOREIGN_OWNER) when a submitter is shared.
+   */
+  ownerSessionId?: string;
 }
 
 /**

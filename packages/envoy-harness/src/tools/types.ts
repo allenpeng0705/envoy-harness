@@ -76,6 +76,11 @@ export interface ToolResultMeta {
     invokeCount: number;
     maxInvokes: number;
   };
+  /** MCP bridge failure / attribution. */
+  mcp?: {
+    server: string;
+    tool?: string;
+  };
 }
 
 /**

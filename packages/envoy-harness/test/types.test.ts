@@ -58,11 +58,11 @@ import {
 
 describe("Constants", () => {
   it("VERSION is the package/runtime version", () => {
-    expect(VERSION).toBe("0.1.0");
+    expect(VERSION).toBe("0.2.0");
   });
 
   it("ENVOY_HARNESS_LOCAL_VERSION is the local surface version", () => {
-    expect(ENVOY_HARNESS_LOCAL_VERSION).toBe("0.1.0");
+    expect(ENVOY_HARNESS_LOCAL_VERSION).toBe("0.2.0");
   });
 
   it("AGENTS_MD_FILENAME is 'AGENTS.md'", () => {

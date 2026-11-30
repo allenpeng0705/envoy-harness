@@ -289,6 +289,31 @@ export function attachAcpServer(options: AcpServerOptions): () => void {
         return { entries: backend.scoreboardSummary?.() ?? [] };
       }
 
+      case "verifier/scoreboard": {
+        assertInitialized(initialized);
+        const entries = (await backend.verifierScoreboard?.()) ?? [];
+        return { entries };
+      }
+
+      case "self-evolve/run": {
+        assertInitialized(initialized);
+        if (backend.runSelfEvolve === undefined) {
+          throw new JsonRpcError(
+            "self-evolve/run is not available on this host",
+            JsonRpcErrorCode.METHOD_NOT_FOUND,
+          );
+        }
+        const p =
+          params !== null && typeof params === "object"
+            ? (params as Record<string, unknown>)
+            : {};
+        return backend.runSelfEvolve({
+          ...(typeof p["commit"] === "boolean" ? { commit: p["commit"] } : {}),
+          ...(typeof p["pull"] === "boolean" ? { pull: p["pull"] } : {}),
+          ...(typeof p["peerId"] === "string" ? { peerId: p["peerId"] } : {}),
+        });
+      }
+
       case "discovery/subscribe": {
         assertInitialized(initialized);
         if (backend.subscribeDiscovery === undefined) {

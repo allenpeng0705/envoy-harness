@@ -63,12 +63,16 @@ export function resolveAgentRuntimeConfig(
       : [];
   const networkAccess =
     layer.networkAccess ?? fromPreset?.networkAccess ?? base.networkAccess;
+  // CLI/hosts: default kernel sandbox to `auto` for non-danger modes
+  // (validators alone are not enough). Explicit `sandbox_backend = "none"`
+  // still opts out. Library `policyFromMode` stays `none` for hermetic tests.
+  const backend =
+    layer.sandboxBackend ??
+    (permissionMode === "danger-full-access" ? "none" : "auto");
   const sandboxPolicy: SandboxPolicy = {
     ...base,
     approval: askForApproval,
-    ...(layer.sandboxBackend !== undefined
-      ? { backend: layer.sandboxBackend }
-      : {}),
+    backend,
     networkAccess,
     ...(layer.slashTmpWritable !== undefined
       ? { slashTmpWritable: layer.slashTmpWritable }
@@ -98,6 +102,7 @@ export function systemPromptOptionsFromConfig(layer: ConfigLayer): {
   permissionMode?: PermissionMode;
   askForApproval?: AskForApproval;
   projectDocFallbackFilenames?: ReadonlyArray<string>;
+  projectDocMaxBytes?: number;
 } {
   return {
     ...(layer.persona !== undefined ? { persona: layer.persona } : {}),
@@ -115,6 +120,9 @@ export function systemPromptOptionsFromConfig(layer: ConfigLayer): {
       : {}),
     ...(layer.projectDocFallbackFilenames !== undefined
       ? { projectDocFallbackFilenames: layer.projectDocFallbackFilenames }
+      : {}),
+    ...(layer.projectDocMaxBytes !== undefined
+      ? { projectDocMaxBytes: layer.projectDocMaxBytes }
       : {}),
   };
 }

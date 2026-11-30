@@ -3,7 +3,6 @@
  */
 
 import {
-  BUILTIN_TOOLS,
   InMemorySession,
   runStdioMcpServer,
   ToolRegistry,
@@ -19,7 +18,10 @@ export async function runMcpServerDispatch(
   stdout: NodeJS.WritableStream,
 ): Promise<RunResult> {
   const tools = new ToolRegistry();
-  for (const t of BUILTIN_TOOLS) tools.register(t);
+  const { registerCliBuiltinTools } = await import(
+    "./register-builtin-tools.js"
+  );
+  registerCliBuiltinTools(tools);
   const cwd = parsed.cwd ?? process.cwd();
   const session = new InMemorySession("mcp-server", {
     cwd,

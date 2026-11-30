@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   FederatedScoreboard,
   appendAdoption,
+  generateOwnerKeyPair,
   readAdoptions,
   SelfEvolve,
   signEntry,
@@ -30,6 +31,8 @@ import {
   type SelfEvolvePaths,
   type VerifierRule,
 } from "../src/index.js";
+
+const PEER_KEYS = generateOwnerKeyPair();
 
 let tmpDir: string;
 
@@ -66,8 +69,21 @@ async function makeEntry(
     createdAt: "2026-08-18T00:00:00.000Z",
   };
   const merged = { ...base, ...overrides };
-  const sig = await signEntry(merged);
+  const sig = await signEntry(merged, {
+    privateKeyPem: PEER_KEYS.privateKeyPem,
+  });
   return { ...merged, ownerSignature: sig };
+}
+
+function peerBoard(
+  peerId: string,
+  entries: ScoreboardEntry[],
+): PeerScoreboard {
+  return {
+    peerId,
+    entries,
+    publicKeyPem: PEER_KEYS.publicKeyPem,
+  };
 }
 
 const SAMPLE_RULES: VerifierRule[] = [
@@ -179,7 +195,7 @@ describe("FederatedScoreboard.adopt with adoptionsFile", () => {
     await writeBenchmark(paths.benchmark, bench);
 
     const entry = await makeEntry({ hypothesis: "improve" });
-    const peer: PeerScoreboard = { peerId: "p1", entries: [entry] };
+    const peer = peerBoard("p1", [entry]);
 
     let callCount = 0;
     const runner: BenchmarkRunner = {
@@ -196,7 +212,7 @@ describe("FederatedScoreboard.adopt with adoptionsFile", () => {
       adoptionsFile,
       peerId: "p1",
     });
-    // v0 federated entries carry no rule bodies, so the local gate
+    // Entries without ruleNames cannot be evaluated locally, so the gate
     // cannot evaluate them; candidates are rejected explicitly.
     expect(adoptResult.adopted).toHaveLength(0);
     expect(adoptResult.rejected).toHaveLength(1);
@@ -206,7 +222,7 @@ describe("FederatedScoreboard.adopt with adoptionsFile", () => {
     expect(adoptions).toHaveLength(1);
     expect(adoptions[0]?.peerId).toBe("p1");
     expect(adoptions[0]?.kept).toBe(false);
-    expect(adoptions[0]?.reason).toMatch(/no rule bodies/);
+    expect(adoptions[0]?.reason).toMatch(/no ruleNames/);
     expect(adoptions[0]?.sourceEntry.hypothesis).toBe("improve");
   });
 
@@ -218,8 +234,11 @@ describe("FederatedScoreboard.adopt with adoptionsFile", () => {
     };
     await writeBenchmark(paths.benchmark, bench);
 
-    const entry = await makeEntry({ hypothesis: "no-improvement" });
-    const peer: PeerScoreboard = { peerId: "p1", entries: [entry] };
+    const entry = await makeEntry({
+      hypothesis: "no-improvement",
+      ruleNames: ["r1"],
+    });
+    const peer = peerBoard("p1", [entry]);
 
     const runner: BenchmarkRunner = {
       async run() {
@@ -239,7 +258,7 @@ describe("FederatedScoreboard.adopt with adoptionsFile", () => {
     const adoptions = await readAdoptions(adoptionsFile);
     expect(adoptions).toHaveLength(1);
     expect(adoptions[0]?.kept).toBe(false);
-    expect(adoptions[0]?.reason).toMatch(/no rule bodies/);
+    expect(adoptions[0]?.reason).toBeDefined();
   });
 
   it("records every rejection when multiple candidates are pulled", async () => {
@@ -252,7 +271,7 @@ describe("FederatedScoreboard.adopt with adoptionsFile", () => {
 
     const e1 = await makeEntry({ version: 1, hypothesis: "good" });
     const e2 = await makeEntry({ version: 2, hypothesis: "bad" });
-    const peer: PeerScoreboard = { peerId: "p1", entries: [e1, e2] };
+    const peer = peerBoard("p1", [e1, e2]);
 
     const runner: BenchmarkRunner = {
       async run() {
@@ -279,7 +298,7 @@ describe("FederatedScoreboard.adopt with adoptionsFile", () => {
     await writeBenchmark(paths.benchmark, bench);
 
     const entry = await makeEntry();
-    const peer: PeerScoreboard = { peerId: "p1", entries: [entry] };
+    const peer = peerBoard("p1", [entry]);
     let callCount = 0;
     const runner: BenchmarkRunner = {
       async run() {

@@ -112,14 +112,17 @@ export async function runSessionPrompt(
   }
 
   // Wire todo_write → ACP plan_update for EnvoyDev / other hosts.
-  live.agent.planItemsListener = (sessionId, items) => {
-    params.onSessionUpdate?.(acpPlanUpdateParams(sessionId, items).update);
-  };
-  const restored = live.agent.getSession().getPlanItems();
-  if (restored.length > 0) {
-    params.onSessionUpdate?.(
-      acpPlanUpdateParams(params.sessionId, restored).update,
-    );
+  // Protocol test doubles may omit plan/session APIs.
+  if (typeof live.agent.getSession === "function") {
+    live.agent.planItemsListener = (sessionId, items) => {
+      params.onSessionUpdate?.(acpPlanUpdateParams(sessionId, items).update);
+    };
+    const restored = live.agent.getSession().getPlanItems();
+    if (restored.length > 0) {
+      params.onSessionUpdate?.(
+        acpPlanUpdateParams(params.sessionId, restored).update,
+      );
+    }
   }
 
   live.requestPermission = params.requestPermission;
@@ -273,7 +276,11 @@ export async function runSessionCompact(
 ): Promise<ProtocolCompactResult> {
   const before = live.agent.getMessageCount();
   if (params.budget !== undefined) {
-    const r = live.agent.compactWithBudget(params.budget);
+    // Match CLI: budget defaults to summarize (not silent drop-only).
+    const r = await live.agent.compactWithBudget(
+      params.budget,
+      (dropped) => summarizeDroppedMessages(live.agent as Agent, dropped),
+    );
     await live.agent.flushSession();
     const after = live.agent.getMessageCount();
     return {
@@ -282,6 +289,7 @@ export async function runSessionCompact(
       droppedCount: r.droppedCount,
       totalTokensAfter: r.totalTokensAfter,
       overBudget: r.overBudget,
+      summarized: true,
     };
   }
   const keep = params.keep ?? DEFAULT_COMPACT_KEEP;
@@ -297,7 +305,7 @@ export async function runSessionCompact(
       summarized: true,
     };
   }
-  live.agent.compact(keep);
+  await live.agent.compact(keep);
   await live.agent.flushSession();
   const after = live.agent.getMessageCount();
   return {

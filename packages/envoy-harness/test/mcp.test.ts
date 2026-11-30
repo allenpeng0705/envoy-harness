@@ -228,28 +228,11 @@ describe("DefaultMcpClientRegistry: callTool routing", () => {
 });
 
 // ---------------------------------------------------------------------------
-// T3.13 — end-to-end MCP routing through a real Agent.run().
+// T3.13 — end-to-end MCP through Agent.run().
 //
-// Audit pass #2 finding: the mcp tests cover the
-// registry + name parsing well, but nothing
-// exercised the full agent-loop path that proves
-// an mcp__* call reaches executeMcpCall and the
-// stub execute() on the tool definition is never
-// invoked. T3.13 closes that gap with one
-// loop-level test that:
-//   1. wires a fake McpClient into a real Agent,
-//   2. drives a scripted model to emit an
-//      mcp__server__tool call,
-//   3. asserts the fake client.callTool is invoked
-//      with the right (name, args),
-//   4. asserts the stub execute() on the
-//      ToolDefinition is NOT called (the routing
-//      check in tool-executor.ts fires first),
-//   5. asserts the agent loop returns the ping
-//      response in the final content.
-//
-// This is the loop-level proof that the T3.3 seam
-// + the T3.12 constant-import fix work end-to-end.
+// Tools-layer hardening: MCP tools must live in ToolRegistry
+// (registerMcpTools / auto-bridge from mcpClients). Unregistered
+// mcp__* names are refused; there is no silent executeMcpCall path.
 // ---------------------------------------------------------------------------
 
 import {
@@ -300,19 +283,7 @@ function toolCallBlock(
 }
 
 describe("end-to-end MCP routing through Agent.run()", () => {
-  it("an mcp__* call reaches the registry's callTool; the stub execute() is never invoked", async () => {
-    // The stub `execute()` on the MCP tool definition
-    // (built in run-loop.ts:114-123) is the canary —
-    // if the executor's routing check ever
-    // regresses, that stub fires and throws. We
-    // don't wire an explicit spy on the stub
-    // (the run-loop builds it inside the loop
-    // body, not as a class field we can decorate)
-    // — but the assertion on `pingedCalls` below
-    // is the real canary. If routing were broken,
-    // executeMcpCall would NOT be invoked, the
-    // fake client's callTool would NOT be hit,
-    // and `pingedCalls` would be empty.
+  it("auto-bridges mcpClients into ToolRegistry when host skipped registerMcpTools", async () => {
     const pingedCalls: Array<{ name: string; args: unknown }> = [];
     const fakeClient = makeFakeClient({
       serverName: "fake",
@@ -320,7 +291,7 @@ describe("end-to-end MCP routing through Agent.run()", () => {
         {
           name: "ping",
           description: "Reply with pong.",
-          inputSchema: { parse: (x: unknown) => x } as never,
+          inputSchema: z.object({ message: z.string() }),
         },
       ],
       onCall: async (name, args) => {
@@ -332,9 +303,6 @@ describe("end-to-end MCP routing through Agent.run()", () => {
     const registry = new DefaultMcpClientRegistry();
     registry.register(fakeClient);
 
-    // Scripted model:
-    //   1st call: emit an mcp__fake__ping tool call
-    //   2nd call: emit the final text answer
     const model = scriptedModel([
       {
         content: [
@@ -362,20 +330,8 @@ describe("end-to-end MCP routing through Agent.run()", () => {
 
     const result = await agent.run("ping the fake server");
 
-    // The fake client's callTool was invoked once
-    // with the right (name, args) — proves the
-    // routing check in tool-executor.ts:309 (the
-    // one T3.12 made constant-driven) reached the
-    // McpClient.
     expect(pingedCalls).toEqual([{ name: "ping", args: { message: "hello" } }]);
-
-    // The agent loop exited cleanly.
     expect(result.stopReason).toBe("end_turn");
-
-    // The final answer includes the ping result —
-    // the agent saw the fake server's text
-    // ("pong-from-fake") as a tool result before
-    // emitting its final text.
     const finalText = result.content
       .filter((b) => b.type === "text")
       .map((b) => (b as { type: "text"; text: string }).text)
@@ -384,9 +340,6 @@ describe("end-to-end MCP routing through Agent.run()", () => {
   });
 
   it("routes a registry-registered mcp__ tool through the normal path (hooks + governance)", async () => {
-    // When the same MCP tool is registered in the ToolRegistry via the
-    // `registerMcpTools` bridge, the executor must NOT take the direct
-    // client route: envoy's hooks/validation/permissions apply instead.
     const pingedCalls: Array<{ name: string; args: unknown }> = [];
     const registry = new DefaultMcpClientRegistry();
     registry.register(

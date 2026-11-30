@@ -312,6 +312,22 @@ function toAgentSpec(raw: unknown, index: number): AgentSpec {
       return d;
     });
   }
+  const runWhenRaw = r["run_when"] ?? r["runWhen"];
+  let runWhen: AgentSpec["runWhen"] | undefined;
+  if (runWhenRaw !== undefined) {
+    if (
+      runWhenRaw !== "always" &&
+      runWhenRaw !== "deps_succeeded" &&
+      runWhenRaw !== "deps_failed"
+    ) {
+      throw new TomlParseError(
+        0,
+        "",
+        `agents[${index}].run_when must be "always", "deps_succeeded", or "deps_failed"`,
+      );
+    }
+    runWhen = runWhenRaw;
+  }
   return {
     id,
     role,
@@ -319,5 +335,6 @@ function toAgentSpec(raw: unknown, index: number): AgentSpec {
     dependsOn,
     ...(host !== undefined ? { host } : {}),
     ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+    ...(runWhen !== undefined ? { runWhen } : {}),
   };
 }
