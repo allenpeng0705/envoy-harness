@@ -118,24 +118,26 @@ function LeafPane(props: {
           <button
             type="button"
             className="session-split-toggle"
-            title="Split right"
+            title="Open another chat beside this one"
+            aria-label="Split pane right"
             onClick={(e) => {
               e.stopPropagation();
               props.onSplit("row");
             }}
           >
-            Split |
+            Split right
           </button>
           <button
             type="button"
             className="session-split-toggle"
-            title="Split below"
+            title="Open another chat below this one"
+            aria-label="Split pane below"
             onClick={(e) => {
               e.stopPropagation();
               props.onSplit("col");
             }}
           >
-            Split —
+            Split below
           </button>
           {props.canUnsplit ? (
             <button
@@ -170,8 +172,8 @@ function LeafPane(props: {
         />
       ) : (
         <p className="muted side-placeholder chat-split-empty">
-          Select a session tab while this pane is focused, or open another
-          session from the sidebar.
+          Empty pane — click a session in the left rail, or press{" "}
+          <strong>+</strong> above to start a new tab here.
         </p>
       )}
     </div>

@@ -66,7 +66,8 @@ Three-column shell (inspired by deepseek-harness, Envoy branding):
 | **Left · Sessions** | Filter, archive, pin/rename/delete, project groups, **Open project…**, Settings |
 | **Center · Chat** | Session tabs + nested split panes (per-pane tabs), Lexical composer, docks, context chrome |
 | **Right · Details** | Mesh · Tools · Files · Preview · Terminal · Schedule · Goals |
-| **Permissions / ask_user** | Permission dock + richer AskUser (recommended / multi / multiline) |
+| **Permissions / ask_user** | Permission dock + ask_user dock (recommended / multi / multiline) |
+| **Wave 10 UX** | Collapsible context docks, mobile Sessions/Chat/Details nav, transcript search, shortcuts (`?`) |
 | **Settings** | Tabs: Model · Permissions · Appearance |
 | **Connection** | Connecting / connected / disconnected; Reconnect |
 

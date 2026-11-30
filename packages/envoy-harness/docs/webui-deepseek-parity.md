@@ -17,7 +17,7 @@ Three-column ACP shell: sessions · chat · details.
 | Queue | Edit / remove / clear; content-aware drain | `QueuePanel.tsx`, `App.tsx` |
 | Sessions | Group by cwd, pin, rename, delete, project picker | `SessionRail.tsx`, `session-groups.ts` |
 | Transcript | Markdown bubbles; folded status/activity | `Transcript.tsx`, `MarkdownBody.tsx` |
-| Permissions / ask | Modals (allow/deny; single-line / options) | `PermissionModal.tsx` |
+| Permissions / ask | Docks above composer (diff preview; richer ask_user) | `PermissionDock.tsx`, `AskUserDock.tsx` |
 | Tools (EHUI) | plan, memory, git, team, scoreboard, trace, resume | `DetailsRail.tsx` + `@envoymesh/envoy-harness-ehui` |
 | Mesh | Peers / sub-agents / steer | `MeshRail.tsx` |
 | Files / preview | Lazy tree + text preview + attach path | `FileTreePanel.tsx`, `PreviewPanel.tsx` |
@@ -34,9 +34,9 @@ Three-column ACP shell: sessions · chat · details.
 
 | ID | Gap | DeepSeek reference | Envoy today |
 |----|-----|--------------------|-------------|
-| H1 | **Trajectory / tool rendering** — virtualized turns, nested tool cards, search | `ui-trajectory`, `ui-tool`, `ui-conversation` | **Wave 4:** `ToolCard` + live tool_call/result/progress. Still missing: virtualization, search, nested sub-agent trees |
+| H1 | **Trajectory / tool rendering** — virtualized turns, nested tool cards, search | `ui-trajectory`, `ui-tool`, `ui-conversation` | **Wave 4 + 10:** `ToolCard`, transcript search, virtualization (≥40 turns). Still missing: nested sub-agent trees |
 | H2 | **Composer dock stack** — context strip, changes, turn hints above input | gap-closure §18 / EnvoyMesh EH docks; DSH dockkit | **Wave 6:** `ContextStrip` + `ChangesDock` + `TurnHintsDock`; jump to git-diff / preview |
-| H3 | **Permission dock with diff/patch preview** | `ui-approval`; TUI `permission-preview.ts` | **Wave 5:** `PermissionDock` + edit/write/patch diffs; ask_user still modal |
+| H3 | **Permission dock with diff/patch preview** | `ui-approval`; TUI `permission-preview.ts` | **Wave 5 + 10:** `PermissionDock` + diffs; `AskUserDock` (inline, Esc cancels) |
 | H4 | **Session / workspace browser depth** — search, archive, richer actions | `ui-workspace` / `WorkspaceBrowser.tsx` | **Wave 7:** filter + localStorage archive + mtime/msgs/cwd row meta |
 | H5 | **Settings depth** — models, agent-loop, plugins, schedule/goals as UI | `ui-settings-*`, `ui-plugin-market`, `ui-schedule`, `ui-goal` | **Wave 8:** Settings tabs + Details Schedule/Goals; plugins still slash-only |
 
@@ -166,3 +166,4 @@ Pick in this order unless product priority changes:
 | 7 — Session browser | done | Filter title/id/cwd; archive hides without delete; richer mtime/msgs/cwd meta |
 | 8 — Settings + schedule/goals | done | Settings Model/Permissions/Appearance tabs; `session/schedule` + `session/goals` RPCs; Details panels |
 | 9 — Medium surfaces | done | M2–M3, M5, M7; **M1 tabs + nested multi-splits** (per-pane tabs, soft-switch, busy dots, drafts) |
+| 10 — UX density & polish | done | P0: collapsible composer stack, session ⋯ menu + inline rename/delete, mobile bottom nav. P1: transcript search + virtualization (≥40), ask_user dock, shortcuts (`?`) + clearer split labels. P2: brand mark/favicon, role chrome (You/Agent), mesh empty wizard, hero shortcuts CTA. |

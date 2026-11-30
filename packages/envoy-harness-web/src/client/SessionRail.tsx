@@ -1,4 +1,4 @@
-import { useMemo, useState, type JSX } from "react";
+import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { SessionSummary } from "./acp/host.js";
 import { ConnectionIndicator } from "./ConnectionIndicator.js";
 import type { ConnectionState } from "./acp/host.js";
@@ -41,6 +41,43 @@ export interface SessionRailProps {
 export function SessionRail(props: SessionRailProps): JSX.Element {
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(
+    null,
+  );
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const renameRef = useRef<HTMLInputElement>(null);
+
+  const openSessionMenu = (
+    id: string,
+    anchor: HTMLElement | null,
+  ): void => {
+    setConfirmDeleteId(null);
+    if (menuId === id) {
+      setMenuId(null);
+      setMenuPos(null);
+      return;
+    }
+    if (anchor) {
+      const r = anchor.getBoundingClientRect();
+      setMenuPos({
+        top: Math.min(r.bottom + 4, window.innerHeight - 8),
+        right: Math.max(8, window.innerWidth - r.right),
+      });
+    } else {
+      setMenuPos({ top: 48, right: 16 });
+    }
+    setMenuId(id);
+  };
+
+  const closeSessionMenu = (): void => {
+    setMenuId(null);
+    setConfirmDeleteId(null);
+    setMenuPos(null);
+  };
 
   const archivedCount = useMemo(() => {
     let n = 0;
@@ -57,8 +94,6 @@ export function SessionRail(props: SessionRailProps): JSX.Element {
       showArchived,
     );
     const filtered = filterSessions(visible, query);
-    // Registry-only project headings. Orphans (scratch / unregistered cwd)
-    // stay in a separate Sessions list — never a fake project section.
     const groups = groupSessionsByProject(
       filtered,
       props.pinnedIds,
@@ -66,7 +101,6 @@ export function SessionRail(props: SessionRailProps): JSX.Element {
       { includeUngrouped: true },
     );
     const q = query.trim();
-    // When filtering, hide empty project shells (registry still emits them).
     const projects = groups.filter(
       (g) => g.cwd !== "" && (q.length === 0 || g.sessions.length > 0),
     );
@@ -81,6 +115,49 @@ export function SessionRail(props: SessionRailProps): JSX.Element {
     showArchived,
   ]);
 
+  useEffect(() => {
+    if (menuId === null && confirmDeleteId === null) return;
+    const onPointer = (e: PointerEvent): void => {
+      const t = e.target as Node | null;
+      if (menuRef.current && t && !menuRef.current.contains(t)) {
+        closeSessionMenu();
+      }
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        closeSessionMenu();
+        setRenamingId(null);
+      }
+    };
+    const onScroll = (): void => {
+      // Fixed menus follow neither the list nor the viewport scroll of the
+      // rail — close on scroll instead of chasing offsets.
+      closeSessionMenu();
+    };
+    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", closeSessionMenu);
+    // Capture scroll from the overflowing session list(s).
+    const lists = document.querySelectorAll(".session-rail .session-list");
+    for (const el of lists) el.addEventListener("scroll", onScroll);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", closeSessionMenu);
+      for (const el of lists) el.removeEventListener("scroll", onScroll);
+    };
+  }, [menuId, confirmDeleteId]);
+
+  useEffect(() => {
+    if (renamingId) renameRef.current?.focus();
+  }, [renamingId]);
+
+  const commitRename = (id: string): void => {
+    const title = renameDraft.trim();
+    setRenamingId(null);
+    if (title !== "") props.onRename(id, title);
+  };
+
   const renderSession = (s: SessionSummary): JSX.Element => {
     const pinned = props.pinnedIds.has(s.id);
     const archived = props.archivedIds.has(s.id);
@@ -90,91 +167,167 @@ export function SessionRail(props: SessionRailProps): JSX.Element {
       ...(when ? [when] : []),
       s.id.slice(0, 8),
     ];
+    const menuOpen = menuId === s.id;
+    const deleting = confirmDeleteId === s.id;
+    const renaming = renamingId === s.id;
+
     return (
       <li
         key={s.id}
         className={`session-item${archived ? " archived" : ""}`}
       >
-        <button
-          type="button"
-          className={
-            s.id === props.activeSessionId
-              ? "session-row active"
-              : "session-row"
-          }
-          onClick={() => props.onResume(s.id)}
-        >
-          <span className="session-title">
-            {pinned ? "★ " : ""}
-            {archived ? "▾ " : ""}
-            {s.title?.trim() || "Untitled session"}
-          </span>
-          <span className="session-meta mono">{metaParts.join(" · ")}</span>
-          {s.cwd !== undefined &&
-          s.cwd.trim().length > 0 &&
-          !isWebUiScratchCwd(s.cwd) ? (
-            <span className="session-cwd mono" title={s.cwd}>
-              {shortPathLabel(s.cwd, 36)}
-            </span>
-          ) : null}
-        </button>
-        <div className="session-actions">
-          <button
-            type="button"
-            className="icon-btn tiny"
-            title={pinned ? "Unpin" : "Pin"}
-            aria-label={
-              pinned ? `Unpin ${s.title ?? s.id}` : `Pin ${s.title ?? s.id}`
-            }
-            onClick={() => props.onTogglePin(s.id)}
-          >
-            {pinned ? "★" : "☆"}
-          </button>
-          <button
-            type="button"
-            className="icon-btn tiny"
-            title={archived ? "Unarchive" : "Archive"}
-            aria-label={
-              archived
-                ? `Unarchive ${s.title ?? s.id}`
-                : `Archive ${s.title ?? s.id}`
-            }
-            onClick={() => props.onToggleArchive(s.id)}
-          >
-            {archived ? "↥" : "↧"}
-          </button>
-          <button
-            type="button"
-            className="icon-btn tiny"
-            title="Rename"
-            aria-label={`Rename ${s.title ?? s.id}`}
-            onClick={() => {
-              const next = window.prompt("Session title", s.title ?? "");
-              if (next !== null && next.trim() !== "") {
-                props.onRename(s.id, next.trim());
-              }
+        {renaming ? (
+          <form
+            className="session-rename"
+            onSubmit={(e) => {
+              e.preventDefault();
+              commitRename(s.id);
             }}
           >
-            ✎
-          </button>
-          <button
-            type="button"
-            className="icon-btn tiny"
-            title="Delete"
-            aria-label={`Delete ${s.title ?? s.id}`}
-            onClick={() => {
-              if (
-                window.confirm(
-                  `Delete session ${s.title ?? s.id.slice(0, 8)}? This cannot be undone.`,
-                )
-              ) {
-                props.onDelete(s.id);
+            <input
+              ref={renameRef}
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              aria-label="Session title"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setRenamingId(null);
+                }
+              }}
+            />
+            <button type="submit" className="icon-btn tiny" title="Save">
+              ✓
+            </button>
+            <button
+              type="button"
+              className="icon-btn tiny"
+              title="Cancel"
+              onClick={() => setRenamingId(null)}
+            >
+              ×
+            </button>
+          </form>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={
+                s.id === props.activeSessionId
+                  ? "session-row active"
+                  : "session-row"
               }
-            }}
-          >
-            ×
-          </button>
-        </div>
+              onClick={() => props.onResume(s.id)}
+            >
+              <span className="session-title">
+                {pinned ? "★ " : ""}
+                {archived ? "▾ " : ""}
+                {s.title?.trim() || "Untitled session"}
+              </span>
+              <span className="session-meta mono">
+                {metaParts.join(" · ")}
+              </span>
+              {s.cwd !== undefined &&
+              s.cwd.trim().length > 0 &&
+              !isWebUiScratchCwd(s.cwd) ? (
+                <span className="session-cwd mono" title={s.cwd}>
+                  {shortPathLabel(s.cwd, 36)}
+                </span>
+              ) : null}
+            </button>
+            <div className="session-actions">
+              <button
+                type="button"
+                className="icon-btn tiny session-menu-btn"
+                title="Session actions"
+                aria-label={`Actions for ${s.title ?? s.id}`}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={(e) => {
+                  openSessionMenu(s.id, e.currentTarget);
+                }}
+              >
+                ⋯
+              </button>
+              {menuOpen && menuPos && !deleting ? (
+                <div
+                  className="session-menu"
+                  role="menu"
+                  ref={menuRef}
+                  style={{ top: menuPos.top, right: menuPos.right }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      props.onTogglePin(s.id);
+                      closeSessionMenu();
+                    }}
+                  >
+                    {pinned ? "Unpin" : "Pin"}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      props.onToggleArchive(s.id);
+                      closeSessionMenu();
+                    }}
+                  >
+                    {archived ? "Unarchive" : "Archive"}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setRenameDraft(s.title ?? "");
+                      setRenamingId(s.id);
+                      closeSessionMenu();
+                    }}
+                  >
+                    Rename…
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="danger"
+                    onClick={() => {
+                      setConfirmDeleteId(s.id);
+                      setMenuId(s.id);
+                    }}
+                  >
+                    Delete…
+                  </button>
+                </div>
+              ) : null}
+              {deleting && menuPos ? (
+                <div
+                  className="session-menu session-delete-confirm"
+                  role="dialog"
+                  ref={menuRef}
+                  style={{ top: menuPos.top, right: menuPos.right }}
+                >
+                  <p>Delete this session?</p>
+                  <div className="session-delete-actions">
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={() => {
+                        props.onDelete(s.id);
+                        closeSessionMenu();
+                      }}
+                    >
+                      Delete
+                    </button>
+                    <button type="button" onClick={closeSessionMenu}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </>
+        )}
       </li>
     );
   };
@@ -187,7 +340,30 @@ export function SessionRail(props: SessionRailProps): JSX.Element {
       <div className="rail-head">
         {!props.collapsed ? (
           <>
-            <p className="brand">envoy</p>
+            <div className="brand-lockup">
+              <span className="brand-mark" aria-hidden>
+                <svg viewBox="0 0 24 24" width="18" height="18">
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                  />
+                  <path
+                    d="M7 13.5c2.2 2.4 7.8 2.4 10 0"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="9" cy="10" r="1.2" fill="currentColor" />
+                  <circle cx="15" cy="10" r="1.2" fill="currentColor" />
+                </svg>
+              </span>
+              <p className="brand">envoy</p>
+            </div>
             <ConnectionIndicator
               state={props.connectionState}
               retryAttempt={props.retryAttempt}

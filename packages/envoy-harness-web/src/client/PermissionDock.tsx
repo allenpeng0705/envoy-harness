@@ -54,6 +54,13 @@ export function PermissionDock(props: PermissionDockProps): JSX.Element {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== "Escape") return;
+      // Shortcuts sheet owns Esc while open (capture + stopImmediate).
+      if (
+        e.defaultPrevented ||
+        document.querySelector('[data-eh-modal="shortcuts"]') !== null
+      ) {
+        return;
+      }
       e.preventDefault();
       permission.resolve("deny");
     };

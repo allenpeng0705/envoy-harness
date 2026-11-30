@@ -50,25 +50,31 @@ export function SessionTabsBar(props: SessionTabsBarProps): JSX.Element | null {
           <button
             type="button"
             className={`session-split-toggle${props.splitActive ? " active" : ""}`}
-            title="Split focused pane right"
+            title="Open another chat beside this one (side-by-side)"
+            aria-label="Split pane right"
             onClick={() => props.onSplitDirection!("row")}
           >
-            Split |
+            Split right
           </button>
           <button
             type="button"
             className="session-split-toggle"
-            title="Split focused pane below"
+            title="Open another chat below this one"
+            aria-label="Split pane below"
             onClick={() => props.onSplitDirection!("col")}
           >
-            Split —
+            Split below
           </button>
         </>
       ) : props.onToggleSplit !== undefined ? (
         <button
           type="button"
           className={`session-split-toggle${props.splitActive ? " active" : ""}`}
-          title={props.splitActive ? "Exit split view" : "Split view"}
+          title={
+            props.splitActive
+              ? "Exit split view"
+              : "Split view — two chats at once"
+          }
           aria-pressed={props.splitActive === true}
           onClick={props.onToggleSplit}
         >
@@ -79,7 +85,7 @@ export function SessionTabsBar(props: SessionTabsBarProps): JSX.Element | null {
         <button
           type="button"
           className="session-split-toggle active"
-          title="Collapse to focused pane"
+          title="Collapse all panes back to the focused chat"
           onClick={props.onUnsplitAll}
         >
           Unsplit all

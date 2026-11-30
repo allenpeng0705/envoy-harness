@@ -141,11 +141,27 @@ export function MeshRail(props: MeshRailProps): JSX.Element {
             Refresh
           </button>
         </header>
-        <p className="muted">
-          No cluster data yet. Pass{" "}
-          <code>--peers id@host:port</code> when starting the WebUI to wire
-          remote agents.
-        </p>
+        <div className="mesh-empty">
+          <p className="muted">
+            No cluster data yet. Local parallel <code>task</code> sub-agents
+            still work; remote peers need a one-time launch flag.
+          </p>
+          <ol className="mesh-empty-steps">
+            <li>
+              On a worker machine, run{" "}
+              <code>envoy-peer serve --port 8123 --peer-id alice</code>
+            </li>
+            <li>
+              Restart this WebUI with{" "}
+              <code>--peers alice@host:8123</code>
+            </li>
+            <li>Refresh this tab — peers and jobs appear here.</li>
+          </ol>
+          <p className="muted compact">
+            Ask the model to use <code>task</code> for local sub-agents; they
+            show up below once spawned.
+          </p>
+        </div>
       </section>
     );
   }

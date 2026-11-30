@@ -224,7 +224,7 @@ Open **http://127.0.0.1:5177/** (default).
 | Area | Use it for |
 |---|---|
 | Chat + Cancel | Talk to the agent; abort a turn |
-| Permission / question modals | Approve tools; answer asks |
+| Permission / question docks | Approve tools; answer asks (inline above composer) |
 | Settings | Provider, model, base URL, sandbox, approval, auto-run, theme |
 | Connection control | Reconnect if the ACP process drops |
 | Mesh rail | Peers, jobs, local/remote agents |

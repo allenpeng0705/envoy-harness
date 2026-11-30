@@ -9,10 +9,11 @@ import {
 } from "react";
 import { AcpHost, type SessionSummary, type WorkspaceEntry } from "./acp/host.js";
 import { createBrowserEhuiDataSource } from "./acp/ehui-source.js";
-import { AskUserModal } from "./AskUserModal.js";
+import { AskUserDock } from "./AskUserDock.js";
 import { ChangesDock } from "./ChangesDock.js";
 import { ChatSplit } from "./ChatSplit.js";
 import { Composer } from "./Composer.js";
+import { ComposerStack } from "./ComposerStack.js";
 import { ContextChrome } from "./ContextChrome.js";
 import { ContextStrip } from "./ContextStrip.js";
 import {
@@ -24,6 +25,9 @@ import { PermissionDock } from "./PermissionDock.js";
 import { ProjectPickerModal } from "./ProjectPickerModal.js";
 import { QueuePanel, type QueuedPrompt } from "./QueuePanel.js";
 import { SessionRail } from "./SessionRail.js";
+import { ShortcutsHelp } from "./ShortcutsHelp.js";
+import { hasTurnHints } from "./composer-docks.js";
+import { isPrimaryMod, isWebUiScratchCwd } from "./path-display.js";
 import {
   isRegisteredProjectCwd,
   normalizeProjectKey,
@@ -32,7 +36,6 @@ import {
 import { SessionTabsBar } from "./SessionTabsBar.js";
 import { SettingsModal, type ThemeMode } from "./SettingsModal.js";
 import { TurnHintsDock } from "./TurnHintsDock.js";
-import { isPrimaryMod, isWebUiScratchCwd } from "./path-display.js";
 import {
   activateLeafTab,
   bindFocusedPaneSession,
@@ -172,6 +175,11 @@ export function App(): JSX.Element {
   >(new Map());
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [detailsCollapsed, setDetailsCollapsed] = useState(false);
+  const [isNarrow, setIsNarrow] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"sessions" | "chat" | "details">(
+    "chat",
+  );
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [promptQueue, setPromptQueue] = useState<QueuedPrompt[]>([]);
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -262,14 +270,16 @@ export function App(): JSX.Element {
     setSessionPanes((prev) => prunePaneSessions(prev, existing));
   }, [sessions]);
 
-  // Narrow viewports: auto-collapse side rails.
+  // Narrow viewports: single-pane mobile shell + bottom nav.
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
     const mq = window.matchMedia("(max-width: 900px)");
     const sync = (): void => {
-      if (mq.matches) {
-        setSidebarCollapsed(true);
-        setDetailsCollapsed(true);
+      const narrow = mq.matches;
+      setIsNarrow(narrow);
+      if (narrow) {
+        setSidebarCollapsed(false);
+        setDetailsCollapsed(false);
       }
     };
     sync();
@@ -277,10 +287,20 @@ export function App(): JSX.Element {
     return () => mq.removeEventListener("change", sync);
   }, []);
 
+  // Blocked prompts live in the chat pane — surface it on mobile.
+  useEffect(() => {
+    if (!isNarrow) return;
+    if (state.permission || state.userQuestion) {
+      setMobilePane("chat");
+    }
+  }, [isNarrow, state.permission, state.userQuestion]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented) return;
       if (
         e.key === "Escape" &&
+        !shortcutsOpen &&
         state.busy &&
         !state.permission &&
         !state.userQuestion
@@ -294,11 +314,30 @@ export function App(): JSX.Element {
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
         e.preventDefault();
         document.getElementById("eh-composer")?.focus();
+        return;
+      }
+      // Shortcuts sheet: bare "?" when not typing in a field.
+      if (e.key === "?" || (e.key === "/" && e.shiftKey)) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        const editable =
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          (e.target as HTMLElement | null)?.isContentEditable === true;
+        if (editable) return;
+        e.preventDefault();
+        setShortcutsOpen(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [host, state.busy, state.permission, state.userQuestion]);
+  }, [
+    host,
+    shortcutsOpen,
+    state.busy,
+    state.permission,
+    state.userQuestion,
+  ]);
 
   useEffect(() => {
     setProviderDraft(state.provider);
@@ -569,6 +608,7 @@ export function App(): JSX.Element {
     saveActiveTabDraft();
     setSessionTabs((prev) => openSessionTab(prev, id));
     setSessionPanes((prev) => bindFocusedPaneSession(prev, id));
+    if (isNarrow) setMobilePane("chat");
     void host.resumeSession(id).then(() => {
       restoreTabDraft(id);
       setEhuiRefresh((n) => n + 1);
@@ -790,15 +830,25 @@ export function App(): JSX.Element {
     };
   }, []);
 
-  const gridStyle = {
-    gridTemplateColumns: [
-      sidebarCollapsed ? "56px" : `${sidebarW}px`,
-      "8px",
-      "minmax(0, 1fr)",
-      "8px",
-      detailsCollapsed ? "56px" : `${detailsW}px`,
-    ].join(" "),
-  };
+  const gridStyle = isNarrow
+    ? undefined
+    : {
+        gridTemplateColumns: [
+          sidebarCollapsed ? "56px" : `${sidebarW}px`,
+          "8px",
+          "minmax(0, 1fr)",
+          "8px",
+          detailsCollapsed ? "56px" : `${detailsW}px`,
+        ].join(" "),
+      };
+
+  const stackHasContent =
+    (isRegisteredProjectCwd(state.cwd, workspaces) &&
+      state.cwd.trim().length > 0 &&
+      !isWebUiScratchCwd(state.cwd)) ||
+    attachments.length > 0 ||
+    state.changedFiles.length > 0 ||
+    hasTurnHints(state.turnHints);
 
   return (
     <div className="app">
@@ -815,7 +865,10 @@ export function App(): JSX.Element {
         </div>
       ) : null}
 
-      <div className="workspace" style={gridStyle}>
+      <div
+        className={`workspace${isNarrow ? ` mobile mobile-${mobilePane}` : ""}`}
+        style={gridStyle}
+      >
         <SessionRail
           connectionState={state.connectionState}
           retryAttempt={state.retryAttempt}
@@ -908,22 +961,24 @@ export function App(): JSX.Element {
           onOpenProjects={() => setProjectsOpen(true)}
           onResume={onResume}
           onOpenSettings={() => setSettingsOpen(true)}
-          collapsed={sidebarCollapsed}
+          collapsed={!isNarrow && sidebarCollapsed}
           onToggleCollapsed={() => setSidebarCollapsed((v) => !v)}
           provider={state.provider}
           model={state.model}
           version={state.version}
         />
 
-        <div
-          className="col-handle"
-          data-side="sidebar"
-          onPointerDown={() => {
-            if (sidebarCollapsed) return;
-            dragRef.current = "sidebar";
-            document.body.classList.add("col-dragging");
-          }}
-        />
+        {!isNarrow ? (
+          <div
+            className="col-handle"
+            data-side="sidebar"
+            onPointerDown={() => {
+              if (sidebarCollapsed) return;
+              dragRef.current = "sidebar";
+              document.body.classList.add("col-dragging");
+            }}
+          />
+        ) : null}
 
         <section className="chat-pane">
           <SessionTabsBar
@@ -1018,15 +1073,26 @@ export function App(): JSX.Element {
                 </>
               ) : null}
             </div>
-            <button
-              type="button"
-              disabled={!state.busy}
-              onClick={() => void host.cancel()}
-              title="Stop (Esc)"
-              aria-keyshortcuts="Escape"
-            >
-              Stop
-            </button>
+            <div className="chat-top-actions">
+              <button
+                type="button"
+                className="icon-btn tiny"
+                title="Keyboard shortcuts (?)"
+                aria-label="Keyboard shortcuts"
+                onClick={() => setShortcutsOpen(true)}
+              >
+                ?
+              </button>
+              <button
+                type="button"
+                disabled={!state.busy}
+                onClick={() => void host.cancel()}
+                title="Stop (Esc)"
+                aria-keyshortcuts="Escape"
+              >
+                Stop
+              </button>
+            </div>
           </header>
 
           <ContextChrome
@@ -1124,6 +1190,7 @@ export function App(): JSX.Element {
                         );
                       })()}
                       onOpenProject={() => setProjectsOpen(true)}
+                      onOpenShortcuts={() => setShortcutsOpen(true)}
                     />
                   ),
                 });
@@ -1147,6 +1214,12 @@ export function App(): JSX.Element {
             />
           ) : null}
 
+          <AskUserDock
+            userQuestion={state.userQuestion}
+            questionDraft={questionDraft}
+            onQuestionDraft={setQuestionDraft}
+          />
+
           <QueuePanel
             items={promptQueue}
             onRemove={removeQueueItem}
@@ -1154,26 +1227,28 @@ export function App(): JSX.Element {
             onEdit={editQueueItem}
           />
 
-          <ContextStrip
-            cwd={state.cwd}
-            cwdIsProject={isRegisteredProjectCwd(state.cwd, workspaces)}
-            attachedNames={attachments.map((a) => a.name)}
-            touchedPaths={state.changedFiles}
-            onOpenPath={openChangedPath}
-          />
+          <ComposerStack hasContent={stackHasContent}>
+            <ContextStrip
+              cwd={state.cwd}
+              cwdIsProject={isRegisteredProjectCwd(state.cwd, workspaces)}
+              attachedNames={attachments.map((a) => a.name)}
+              touchedPaths={state.changedFiles}
+              onOpenPath={openChangedPath}
+            />
 
-          <ChangesDock
-            paths={state.changedFiles}
-            onOpenGitDiff={openGitDiff}
-            onOpenPath={openChangedPath}
-            onDismiss={() => host.clearChangedFiles()}
-          />
+            <ChangesDock
+              paths={state.changedFiles}
+              onOpenGitDiff={openGitDiff}
+              onOpenPath={openChangedPath}
+              onDismiss={() => host.clearChangedFiles()}
+            />
 
-          <TurnHintsDock
-            hints={state.turnHints}
-            onFollowUp={insertComposerHint}
-            onDismiss={() => host.clearTurnHints()}
-          />
+            <TurnHintsDock
+              hints={state.turnHints}
+              onFollowUp={insertComposerHint}
+              onDismiss={() => host.clearTurnHints()}
+            />
+          </ComposerStack>
 
           <Composer
             draft={draft}
@@ -1197,15 +1272,17 @@ export function App(): JSX.Element {
           />
         </section>
 
-        <div
-          className="col-handle"
-          data-side="details"
-          onPointerDown={() => {
-            if (detailsCollapsed) return;
-            dragRef.current = "details";
-            document.body.classList.add("col-dragging");
-          }}
-        />
+        {!isNarrow ? (
+          <div
+            className="col-handle"
+            data-side="details"
+            onPointerDown={() => {
+              if (detailsCollapsed) return;
+              dragRef.current = "details";
+              document.body.classList.add("col-dragging");
+            }}
+          />
+        ) : null}
 
         <DetailsRail
           mesh={state.mesh}
@@ -1218,8 +1295,9 @@ export function App(): JSX.Element {
           ehuiRefresh={ehuiRefresh}
           onResumeSession={(id) => {
             onResume(id);
+            if (isNarrow) setMobilePane("chat");
           }}
-          collapsed={detailsCollapsed}
+          collapsed={!isNarrow && detailsCollapsed}
           onToggleCollapsed={() => setDetailsCollapsed((v) => !v)}
           sessionReady={state.ready && Boolean(state.sessionId)}
           listFs={(path) => host.listFs(path)}
@@ -1233,6 +1311,7 @@ export function App(): JSX.Element {
             queueMicrotask(() =>
               document.getElementById("eh-composer")?.focus(),
             );
+            if (isNarrow) setMobilePane("chat");
           }}
           terminalLines={terminalLines}
           onClearTerminal={() => setTerminalLines([])}
@@ -1241,6 +1320,35 @@ export function App(): JSX.Element {
           focusRequest={detailsFocus}
         />
       </div>
+
+      {isNarrow ? (
+        <nav className="mobile-nav" aria-label="Primary">
+          <button
+            type="button"
+            className={mobilePane === "sessions" ? "active" : ""}
+            aria-pressed={mobilePane === "sessions"}
+            onClick={() => setMobilePane("sessions")}
+          >
+            Sessions
+          </button>
+          <button
+            type="button"
+            className={mobilePane === "chat" ? "active" : ""}
+            aria-pressed={mobilePane === "chat"}
+            onClick={() => setMobilePane("chat")}
+          >
+            Chat
+          </button>
+          <button
+            type="button"
+            className={mobilePane === "details" ? "active" : ""}
+            aria-pressed={mobilePane === "details"}
+            onClick={() => setMobilePane("details")}
+          >
+            Details
+          </button>
+        </nav>
+      ) : null}
 
       <SettingsModal
         open={settingsOpen}
@@ -1306,10 +1414,9 @@ export function App(): JSX.Element {
         }}
       />
 
-      <AskUserModal
-        userQuestion={state.userQuestion}
-        questionDraft={questionDraft}
-        onQuestionDraft={setQuestionDraft}
+      <ShortcutsHelp
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
     </div>
   );
