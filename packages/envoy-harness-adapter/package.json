@@ -1,6 +1,6 @@
 {
   "name": "@envoymesh/envoy-harness-adapter",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The reference MAP adapter for envoy-harness — bridges the home-team agent harness to EnvoyMesh's manifest broadcast, task submission, and the 3-tuple reputation book.",
   "type": "module",
   "main": "./dist/index.js",

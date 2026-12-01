@@ -1,6 +1,6 @@
 {
   "name": "@envoymesh/envoy-harness-peer",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Standalone peer collaboration for envoy-harness — MAP-over-JSON-RPC transport, PeerClient, PeerMeshSubmitter (no EnvoyMesh required).",
   "type": "module",
   "main": "./dist/index.js",

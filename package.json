@@ -1,6 +1,6 @@
 {
   "name": "envoy-harness-monorepo",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "envoy-harness monorepo — the home-team agent harness + adapters for EnvoyMesh.",
   "type": "module",

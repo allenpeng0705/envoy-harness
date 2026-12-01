@@ -1,6 +1,6 @@
 {
   "name": "@envoymesh/envoy-sandbox-win",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Windows sandbox sidecar (F2b) — stdio IPC for FS-scoped command execution.",
   "type": "module",
   "main": "./dist/index.js",

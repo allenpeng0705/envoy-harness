@@ -1,6 +1,6 @@
 {
   "name": "@envoymesh/envoy-harness-cordis",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Cordis-compat container — hosts audited deepseek-harness plugins on a real Cordis runtime with envoy-native service adapters.",
   "type": "module",
   "main": "./dist/index.js",
