@@ -25,6 +25,8 @@ import {
 } from "../skills/catalog.js";
 import type { SkillRegistry } from "../skills/registry.js";
 import type { Message } from "../tools/types.js";
+import { buildGoalsFragment } from "../goal/inject.js";
+import type { Goal } from "../goal/store.js";
 
 export interface AssembleTurnContextOptions {
   cwd: string;
@@ -37,6 +39,8 @@ export interface AssembleTurnContextOptions {
   skills?: SkillRegistry;
   skillCatalogDigest?: string;
   plan?: PlanState;
+  /** Wave 11.2 — active Objectives for CAT physiology scaffolding. */
+  goals?: ReadonlyArray<Goal>;
   collaborationMode?: ModeKind;
   budget?: number;
 }
@@ -81,6 +85,10 @@ export async function assembleTurnContext(
 
   if (options.plan !== undefined) {
     fragments.push(...buildPlanFragment(options.plan));
+  }
+
+  if (options.goals !== undefined) {
+    fragments.push(...buildGoalsFragment(options.goals));
   }
 
   if (options.memoryStore !== undefined) {

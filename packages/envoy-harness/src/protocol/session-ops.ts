@@ -115,6 +115,46 @@ export async function summarizeDroppedMessages(
     tools: [],
   });
   if (result.usage) {
+    // Refuse billing that would push past the hard ceiling (same rule as
+    // the run loop). Prefer failing compact over silently exceeding.
+    if (agent.maxCostUsd !== undefined) {
+      const projected = agent.costTracker.projectAddUsage(
+        {
+          inputTokens: result.usage.inputTokens,
+          outputTokens: result.usage.outputTokens,
+          ...(result.usage.cacheReadTokens !== undefined
+            ? { cacheReadTokens: result.usage.cacheReadTokens }
+            : {}),
+        },
+        result.model,
+      );
+      if (projected.costUsd > agent.maxCostUsd) {
+        const actual = agent.costTracker.total();
+        const reason =
+          `max-cost-usd exceeded: compact summarize would reach ` +
+          `$${projected.costUsd.toFixed(4)} > $${agent.maxCostUsd}`;
+        agent.noteBrake(reason);
+        agent.emit({
+          kind: "cost_snapshot",
+          ts: new Date().toISOString(),
+          // Actual tracker spend — projection is separate.
+          spentUsd: actual.costUsd,
+          projectedUsd: projected.costUsd,
+          ceilingUsd: agent.maxCostUsd,
+          ...(agent.warnAtUsd !== undefined
+            ? { warnAtUsd: agent.warnAtUsd }
+            : {}),
+          level: "exceeded",
+          inputTokens: actual.inputTokens,
+          outputTokens: actual.outputTokens,
+          ...(actual.cacheReadTokens > 0
+            ? { cacheReadTokens: actual.cacheReadTokens }
+            : {}),
+        });
+        agent.abortController.abort(reason);
+        throw new Error(reason);
+      }
+    }
     agent.costTracker.addUsage(
       {
         inputTokens: result.usage.inputTokens,

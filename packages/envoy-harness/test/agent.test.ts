@@ -734,7 +734,11 @@ describe("Agent: limits and abort", () => {
     controller.abort();
     const result = await agent.run("hi");
     expect(result.stopReason).toBe("aborted");
-    expect(result.content).toEqual([]);
+    expect(
+      result.content.some(
+        (b) => b.type === "text" && b.text.includes("[aborted]"),
+      ),
+    ).toBe(true);
   });
 
   it("agent.abort() can be called from outside", async () => {

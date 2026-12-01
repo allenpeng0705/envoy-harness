@@ -131,6 +131,9 @@ export interface AgentEndEvent extends TraceBase {
   toolCalls: number;
   metrics: AgentResult["metrics"];
   turnHints?: import("../interaction/turn-hints.js").TurnHints;
+  /** Hard-brake kind when stopReason is aborted. */
+  brakeKind?: import("../agent/brake.js").BrakeKind;
+  brakeDetail?: string;
 }
 
 /** Emitted when the agent loop catches an error. */
@@ -149,7 +152,16 @@ export interface ErrorEvent extends TraceBase {
 /** Emitted after each CostTracker.addUsage (and on hard exceed). */
 export interface CostSnapshotEvent extends TraceBase {
   kind: "cost_snapshot";
+  /**
+   * Actual tracked spend (`CostTracker.total().costUsd`).
+   * Never a projected/hypothetical total.
+   */
   spentUsd: number;
+  /**
+   * When set, a refused add (e.g. compact summarize) would have reached
+   * this USD; `spentUsd` remains the pre-bill tracker total.
+   */
+  projectedUsd?: number;
   ceilingUsd?: number;
   warnAtUsd?: number;
   level: "info" | "warn" | "exceeded";
@@ -192,6 +204,19 @@ export interface OrchestrationEvent extends TraceBase {
   status?: string;
 }
 
+/** Wave 11.1 — Objective Energy / quiescence physiology. */
+export interface GoalPhysiologyEvent extends TraceBase {
+  kind: "goal_physiology";
+  phase: "create" | "debit" | "recharge" | "quiesce" | "sponsor";
+  goalId: string;
+  energy: number;
+  detail?: string;
+  relevance?: string;
+  quiescence?: string;
+  quiescenceKind?: string;
+  cost?: number;
+}
+
 /** The full event union. */
 export type TraceEvent =
   | AgentStartEvent
@@ -203,7 +228,8 @@ export type TraceEvent =
   | CostSnapshotEvent
   | ContextCompactEvent
   | VerifierFiredEvent
-  | OrchestrationEvent;
+  | OrchestrationEvent
+  | GoalPhysiologyEvent;
 
 /**
  * A consumer of trace events. The agent calls

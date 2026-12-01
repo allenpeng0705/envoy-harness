@@ -93,6 +93,7 @@ import {
 import { makeToolSearchTool } from "./tools/tool-search.js";
 import { makeTeamTools } from "./team/tools.js";
 import { AgentMailbox } from "./agent/mailbox.js";
+import { classifyBrake, type BrakeInfo } from "./agent/brake.js";
 import { createScheduleStore } from "./schedule/store.js";
 import { makeScheduleTools } from "./schedule/tools.js";
 import { createGoalStore } from "./goal/store.js";
@@ -222,10 +223,17 @@ export interface AgentOptions {
    * F7.5: cost ceiling. When the accumulated
    * `costTracker.total().costUsd` exceeds this number, the
    * agent aborts (sets `stopReason: "aborted"`). The check
-   * happens after every model call that reports `usage`.
-   * `0` means "no cap" (the cross-verify path passes 0 as
-   * "free"; a $0 ceiling would abort on the first token
-   * spend). Default: no cap.
+   * runs after every model call that reports `usage`, and
+   * again when sub-agent costs are rolled into the parent
+   * tracker (`task` / `workflow` via `onSubagentComplete`).
+   * Omit or pass `<= 0` for no cap (CLI `--max-cost-usd 0`
+   * is uncapped, not a zero-dollar budget). Default: no cap.
+   *
+   * **Parallel children:** before spawn, the parent *pre-admits*
+   * each child's `cost_ceiling_usd` against remaining budget
+   * (spent + reserved + ceiling). That prevents concurrent
+   * children from overshooting by summing actuals after the fact.
+   * Set child ceilings so they fit the remaining parent budget.
    */
   maxCostUsd?: number;
   /**
@@ -321,12 +329,11 @@ export interface AgentOptions {
    * refusing all teaches the model to budget
    * its sub-agents.
    *
-   * **Sub-agent cost:** the parent's `maxCostUsd`
-   * cap is unchanged (it's a per-Agent cap, only
-   * the parent's model calls). Sub-agents have
-   * their own `CostTracker`s. The host budgets
-   * sub-agents separately via each `task` call's
-   * `cost_ceiling_usd`.
+   * **Sub-agent cost:** each child has its own
+   * `CostTracker` and `cost_ceiling_usd` as a child
+   * `maxCostUsd`. Completed child spend is also added
+   * to the parent's tracker; if that pushes the parent
+   * over `maxCostUsd`, the parent aborts.
    */
   maxSubagents?: number;
   /**
@@ -411,7 +418,7 @@ export interface AgentOptions {
   enableToolSearch?: boolean;
   /** Wave 3 — register schedule_* tools + tick into inbox. */
   enableSchedule?: boolean;
-  /** Wave 4 — register create_goal / get_goal / update_goal. */
+  /** Wave 4/11 — register goal/Objective tools (create/get/update + debit/recharge/quiesce). */
   enableGoals?: boolean;
   /** Wave 4 — register present deliverable tool. */
   enablePresent?: boolean;
@@ -672,6 +679,21 @@ export interface AgentResult {
    * `verifyAfterTurn` is enabled on the Agent.
    */
   verdict?: import("./types.js").Verdict;
+  /**
+   * Wave 11.1 — latest recorded Objective quiescence reason this
+   * session (inspectable stop layer; orthogonal to maxCostUsd / Esc).
+   */
+  lastGoalQuiescence?: {
+    goalId: string;
+    reason: string;
+    kind?: string;
+    note?: string;
+  };
+  /**
+   * Hard-brake detail when `stopReason` is `aborted` (cost / cancel /
+   * work_budget / durability / other). Distinct from Objective Energy.
+   */
+  brake?: import("./agent/brake.js").BrakeInfo;
 }
 
 export class Agent {
@@ -827,6 +849,17 @@ export class Agent {
   #settlementWakeCount = 0;
   /** @internal After abort/dispose: no new settlement followups. */
   #disposed = false;
+  /** @internal Pending hard-brake classification for the next makeResult. */
+  #pendingBrake: BrakeInfo | undefined;
+  /** @internal After {@link cancelTurn}, next `run()` gets a fresh AbortController. */
+  #needsAbortReset = false;
+  /** @internal Host-linked abort signal (constructor); re-linked on turn reset. */
+  #externalAbortSignal: AbortSignal | undefined;
+  /**
+   * @internal Reserved USD for in-flight sub-agents (sum of child
+   * `cost_ceiling_usd` pre-admitted but not yet rolled into the tracker).
+   */
+  #reservedSubagentUsd = 0;
   /** @internal Unsubscribe jobRegistry.onJobDone. */
   #unsubscribeJobDone: (() => void) | undefined;
   /**
@@ -1209,7 +1242,27 @@ export class Agent {
     }
     if (options.enableGoals === true) {
       this.goalStore = createGoalStore();
-      for (const tool of makeGoalTools(this.goalStore)) {
+      for (const tool of makeGoalTools({
+        store: this.goalStore,
+        emit: (e) => {
+          this.emit({
+            kind: "goal_physiology",
+            ts: new Date().toISOString(),
+            phase: e.phase,
+            goalId: e.goalId,
+            energy: e.energy,
+            ...(e.detail !== undefined ? { detail: e.detail } : {}),
+            ...(e.relevance !== undefined ? { relevance: e.relevance } : {}),
+            ...(e.quiescence !== undefined
+              ? { quiescence: e.quiescence }
+              : {}),
+            ...(e.quiescenceKind !== undefined
+              ? { quiescenceKind: e.quiescenceKind }
+              : {}),
+            ...(e.cost !== undefined ? { cost: e.cost } : {}),
+          });
+        },
+      })) {
         this.tools.register(tool);
       }
     }
@@ -1297,6 +1350,31 @@ export class Agent {
       // result's costUsd to its own CostTracker. The
       // callback is wired through the tool to keep
       // the tool ignorant of the parent's tracker.
+      const reserveSubagentBudget = (
+        ceilingUsd: number,
+      ): { ok: true } | { ok: false; reason: string } => {
+        if (this.maxCostUsd === undefined) return { ok: true };
+        const ceiling = Math.max(0, ceilingUsd);
+        const spent = this.costTracker.total().costUsd;
+        if (spent + this.#reservedSubagentUsd + ceiling > this.maxCostUsd) {
+          return {
+            ok: false,
+            reason:
+              `parent maxCostUsd pre-admit refuse: spent $${spent.toFixed(4)}` +
+              ` + reserved $${this.#reservedSubagentUsd.toFixed(4)}` +
+              ` + child ceiling $${ceiling.toFixed(4)}` +
+              ` would exceed $${this.maxCostUsd}`,
+          };
+        }
+        this.#reservedSubagentUsd += ceiling;
+        return { ok: true };
+      };
+      const releaseSubagentBudget = (ceilingUsd: number): void => {
+        this.#reservedSubagentUsd = Math.max(
+          0,
+          this.#reservedSubagentUsd - Math.max(0, ceilingUsd),
+        );
+      };
       const onSubagentComplete = (result: SubagentResult): void => {
         if (result.costUsd > 0) {
           this.costTracker.addSubagentCost(result.costUsd);
@@ -1304,18 +1382,63 @@ export class Agent {
         // F-fix: sub-agent costs count toward the parent's cap.
         // The cap check normally runs after model calls; this is
         // the only point where sub-agent costs enter the tracker.
+        // Pre-admit (reserveSubagentBudget) bounds parallel overshoot;
+        // this is the post-actual hard abort.
         if (this.maxCostUsd !== undefined) {
           const total = this.costTracker.total();
           if (total.costUsd > this.maxCostUsd) {
-            this.abortController.abort(
-              `max-cost-usd exceeded (incl. sub-agent costs): $${total.costUsd.toFixed(4)} > $${this.maxCostUsd}`,
-            );
+            const reason =
+              `max-cost-usd exceeded (incl. sub-agent costs): $${total.costUsd.toFixed(4)} > $${this.maxCostUsd}`;
+            this.noteBrake(reason);
+            this.emit({
+              kind: "cost_snapshot",
+              ts: new Date().toISOString(),
+              spentUsd: total.costUsd,
+              ceilingUsd: this.maxCostUsd,
+              ...(this.warnAtUsd !== undefined
+                ? { warnAtUsd: this.warnAtUsd }
+                : {}),
+              level: "exceeded",
+              inputTokens: total.inputTokens,
+              outputTokens: total.outputTokens,
+              ...(total.cacheReadTokens > 0
+                ? { cacheReadTokens: total.cacheReadTokens }
+                : {}),
+            });
+            this.abortController.abort(reason);
           }
         }
+      };
+      const emitGoalPhysiology = (e: {
+        phase: "create" | "debit" | "recharge" | "quiesce" | "sponsor";
+        goalId: string;
+        energy: number;
+        detail?: string;
+        relevance?: string;
+        quiescence?: string;
+        quiescenceKind?: string;
+        cost?: number;
+      }): void => {
+        this.emit({
+          kind: "goal_physiology",
+          ts: new Date().toISOString(),
+          phase: e.phase,
+          goalId: e.goalId,
+          energy: e.energy,
+          ...(e.detail !== undefined ? { detail: e.detail } : {}),
+          ...(e.relevance !== undefined ? { relevance: e.relevance } : {}),
+          ...(e.quiescence !== undefined ? { quiescence: e.quiescence } : {}),
+          ...(e.quiescenceKind !== undefined
+            ? { quiescenceKind: e.quiescenceKind }
+            : {}),
+          ...(e.cost !== undefined ? { cost: e.cost } : {}),
+        });
       };
       this.tools.register(
         makeTaskTool({
           submitter: this.meshSubmitter,
+          reserveSubagentBudget,
+          releaseSubagentBudget,
           ...(this.fanOutRegistry ? { fanOutRegistry: this.fanOutRegistry } : {}),
           onSubagentComplete,
           onBackgroundSpawn: (info) => {
@@ -1348,6 +1471,9 @@ export class Agent {
           maxParallel: this.maxParallelToolCalls,
           backgroundMode: this.subagentBackgroundMode,
           ...(this.jobRegistry ? { jobs: this.jobRegistry } : {}),
+          ...(this.goalStore !== undefined
+            ? { goalStore: this.goalStore, emitGoalPhysiology }
+            : {}),
         }),
       );
       this.tools.register(
@@ -1355,6 +1481,11 @@ export class Agent {
           submitter: this.meshSubmitter,
           maxSubagents: this.maxSubagents,
           onSubagentComplete,
+          reserveSubagentBudget,
+          releaseSubagentBudget,
+          ...(this.goalStore !== undefined
+            ? { goalStore: this.goalStore, emitGoalPhysiology }
+            : {}),
         }),
       );
       // Background/steerable children: the control tools exist only when
@@ -1391,16 +1522,9 @@ export class Agent {
     if (options.abortSignal) {
       // Wrap caller-provided signal so we can also fire on
       // internal errors without leaking listeners.
+      this.#externalAbortSignal = options.abortSignal;
       this.abortController = new AbortController();
-      if (options.abortSignal.aborted) {
-        this.abortController.abort(options.abortSignal.reason);
-      } else {
-        options.abortSignal.addEventListener(
-          "abort",
-          () => this.abortController.abort(options.abortSignal!.reason),
-          { once: true },
-        );
-      }
+      this.#linkExternalAbort(options.abortSignal);
     } else {
       this.abortController = new AbortController();
     }
@@ -1472,6 +1596,7 @@ export class Agent {
       getShellEnv: () =>
         applyShellEnvironmentPolicy(this.shellEnvironmentPolicy),
       abortSignal: this.abortController.signal,
+      getAbortSignal: () => this.abortController.signal,
       maxSubagents: this.maxSubagents,
       getMaxParallelToolCalls: () => this.maxParallelToolCalls,
       tryConsumeWorkBudget: (units) => this.tryConsumeWorkBudget(units),
@@ -1829,15 +1954,23 @@ export class Agent {
     return this.scheduleStore.create(input);
   }
 
-  /** Wave 4 — create a goal from the host / REPL (no model turn). */
-  createGoal(input: {
-    title: string;
-    detail?: string;
-  }): import("./goal/store.js").Goal {
+  /** Wave 4/11 — create a goal/Objective from the host / REPL (no model turn). */
+  createGoal(
+    input: import("./goal/store.js").GoalCreateInput,
+  ): import("./goal/store.js").Goal {
     if (this.goalStore === undefined) {
       throw new Error("goals not enabled (pass enableGoals: true)");
     }
-    return this.goalStore.create(input);
+    const goal = this.goalStore.create(input);
+    this.emit({
+      kind: "goal_physiology",
+      ts: new Date().toISOString(),
+      phase: "create",
+      goalId: goal.id,
+      energy: goal.energy,
+      detail: goal.title,
+    });
+    return goal;
   }
 
   /** Wave 3 — deliver a child message onto the mailbox board. */
@@ -2106,7 +2239,8 @@ export class Agent {
     // happened to be running.
     if (typeof turnId !== "string" || turnId.length === 0) return false;
     if (this.#activeTurnId !== turnId) return false;
-    this.abort(reason);
+    // Turn-scoped: do not dispose the agent (REPL / multi-turn hosts).
+    this.cancelTurn(reason);
     return true;
   }
 
@@ -2120,8 +2254,57 @@ export class Agent {
    * method cannot tell whether the turn you meant is still the one
    * running.
    */
+  /**
+   * @internal Record hard-brake classification for the next {@link makeResult}.
+   */
+  noteBrake(reason: unknown): void {
+    this.#pendingBrake = classifyBrake(reason);
+  }
+
+  /**
+   * Cancel the in-flight turn without disposing the agent.
+   * Used by CLI SIGINT / watchdog so the next `run()` can continue.
+   * Session teardown still uses {@link abort}.
+   */
+  cancelTurn(reason?: unknown): void {
+    this.noteBrake(reason ?? "aborted");
+    this.#needsAbortReset = true;
+    if (!this.abortController.signal.aborted) {
+      this.abortController.abort(reason);
+    }
+  }
+
+  #linkExternalAbort(signal: AbortSignal): void {
+    if (signal.aborted) {
+      this.abortController.abort(signal.reason);
+      return;
+    }
+    signal.addEventListener(
+      "abort",
+      () => this.abortController.abort(signal.reason),
+      { once: true },
+    );
+  }
+
+  /**
+   * Fresh AbortController for a new turn after a turn-scoped cancel.
+   * No-op when the agent was fully {@link abort}ed (`#disposed`), or when
+   * abort came from a host-linked signal without `cancelTurn`.
+   */
+  #resetAbortControllerIfNeeded(): void {
+    if (this.#disposed) return;
+    if (!this.#needsAbortReset) return;
+    this.#needsAbortReset = false;
+    if (!this.abortController.signal.aborted) return;
+    this.abortController = new AbortController();
+    if (this.#externalAbortSignal !== undefined) {
+      this.#linkExternalAbort(this.#externalAbortSignal);
+    }
+  }
+
   abort(reason?: unknown): void {
     this.#disposed = true;
+    this.noteBrake(reason ?? "aborted");
     this.#unsubscribeJobDone?.();
     this.#unsubscribeJobDone = undefined;
     this.inbox.clear();
@@ -3051,6 +3234,9 @@ export class Agent {
     // Mid-turn tool refusal is handled inside ToolExecutor; this gates
     // admission of a whole new turn (Codex stop-new-work).
     if (!this.canAdmitNewWork()) {
+      this.noteBrake(
+        "work_budget exhausted: no new turn admitted for this agent.",
+      );
       return this.makeResult(
         [
           {
@@ -3062,6 +3248,8 @@ export class Agent {
         0,
       );
     }
+    // After turn-scoped cancel, start clean so the next host prompt works.
+    this.#resetAbortControllerIfNeeded();
     // Host/human turns reset the settlement wake budget; auto
     // followups leave the counter alone (they set #settlementFollowupRunning).
     if (!this.#settlementFollowupRunning && !this.#inboxWakeRunning) {
@@ -3154,6 +3342,16 @@ export class Agent {
     iterations: number,
   ): AgentResult {
     const cost = this.costTracker.total();
+    const brake =
+      stopReason === "aborted"
+        ? (this.#pendingBrake ??
+          classifyBrake(
+            this.abortController.signal.aborted
+              ? this.abortController.signal.reason
+              : "aborted",
+          ))
+        : undefined;
+    this.#pendingBrake = undefined;
     // F9.4: emit agent_end. This is the last event
     // the tracer sees; consumers (e.g. the CLI's
     // --json flag) can use it to flush.
@@ -3172,7 +3370,25 @@ export class Agent {
           : {}),
       },
       ...(hasTurnHints(this.turnHints) ? { turnHints: this.turnHints } : {}),
+      ...(brake !== undefined
+        ? { brakeKind: brake.kind, brakeDetail: brake.detail }
+        : {}),
     });
+    const lastGoalQuiescence = (() => {
+      if (this.goalStore === undefined) return undefined;
+      const withQ = this.goalStore
+        .list()
+        .filter((g) => g.quiescence !== undefined)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const g = withQ[0];
+      if (g === undefined || g.quiescence === undefined) return undefined;
+      return {
+        goalId: g.id,
+        reason: g.quiescence,
+        ...(g.quiescenceKind !== undefined ? { kind: g.quiescenceKind } : {}),
+        ...(g.quiescenceNote !== undefined ? { note: g.quiescenceNote } : {}),
+      };
+    })();
     return {
       content,
       stopReason,
@@ -3189,6 +3405,8 @@ export class Agent {
           : {}),
       },
       ...(hasTurnHints(this.turnHints) ? { turnHints: this.turnHints } : {}),
+      ...(lastGoalQuiescence !== undefined ? { lastGoalQuiescence } : {}),
+      ...(brake !== undefined ? { brake } : {}),
     };
   }
 }

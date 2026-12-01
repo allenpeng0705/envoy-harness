@@ -18,6 +18,19 @@ import {
   supportsContinuable,
 } from "./background.js";
 import type { MeshSubmitter, SubagentInput, SubagentResult } from "./types.js";
+import type { GoalStore } from "../goal/store.js";
+import type { GoalPhysiologyEmit } from "../goal/tools.js";
+import {
+  debitSponsor,
+  mitosisWarning,
+  refundSponsor,
+  spawnEnergyCost,
+} from "../goal/sponsor.js";
+import {
+  DEADLINE_NOT_ENFORCED_MESSAGE,
+  DEADLINE_UNKNOWN_WARNING,
+  deadlineEnforcementForInput,
+} from "./deadline.js";
 
 const TaskItemSchema = z.object({
   objective: z.string().min(1).describe("What this child should do."),
@@ -129,6 +142,25 @@ export const TaskInputObjectSchema = z.object({
         "deadline_ms — measured from when it started, not per message — so " +
         "size that budget for the whole conversation.",
     ),
+  sponsor_goal_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Wave 11.3 — Objective that sponsors this spawn (anti-mitosis). " +
+        "Debits local Energy from that goal; refused when unaffordable. " +
+        "Prefer this over minting a new goal for child capacity.",
+    ),
+  work_budget: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      "Optional work units for Energy costing when sponsor_goal_id is set. " +
+        "Without a sponsor while Objectives are active, a soft anti-mitosis " +
+        "warning is attached to the result.",
+    ),
 });
 
 /** The tool's input schema (zod), including cross-field checks. */
@@ -179,10 +211,21 @@ export type TaskResult = {
   signature: string;
 };
 
+export type SubagentBudgetAdmit =
+  | { ok: true }
+  | { ok: false; reason: string };
+
 export interface MakeTaskToolOptions {
   submitter: MeshSubmitter;
   fanOutRegistry?: FanOutRegistry;
   onSubagentComplete?: (result: SubagentResult) => void;
+  /**
+   * Pre-admit a child's `costCeilingUsd` against the parent remaining
+   * budget (spent + reserved). Prevents parallel overshoot.
+   */
+  reserveSubagentBudget?: (ceilingUsd: number) => SubagentBudgetAdmit;
+  /** Release a prior reservation after the child settles (or fails). */
+  releaseSubagentBudget?: (ceilingUsd: number) => void;
   /**
    * Called when a background child settles (push notice for the parent).
    * Not used for foreground awaits.
@@ -203,6 +246,10 @@ export interface MakeTaskToolOptions {
   maxParallel?: number;
   jobs?: import("../jobs/types.js").JobRegistry;
   backgroundMode?: import("./background.js").SubagentBackgroundMode;
+  /** Wave 11.3 — GoalStore for sponsor_goal_id Energy debit. */
+  goalStore?: GoalStore;
+  /** Wave 11.1/11.3 — physiology tracer for sponsor debits. */
+  emitGoalPhysiology?: GoalPhysiologyEmit;
 }
 
 export const VERDICT_IS_PREDICTION =
@@ -326,6 +373,14 @@ export function makeTaskTool(
     "submit" in submitterOrOptions
       ? undefined
       : submitterOrOptions.onSubagentComplete;
+  const reserveSubagentBudget =
+    "submit" in submitterOrOptions
+      ? undefined
+      : submitterOrOptions.reserveSubagentBudget;
+  const releaseSubagentBudget =
+    "submit" in submitterOrOptions
+      ? undefined
+      : submitterOrOptions.releaseSubagentBudget;
   const onBackgroundSettle =
     "submit" in submitterOrOptions
       ? undefined
@@ -348,6 +403,12 @@ export function makeTaskTool(
     "submit" in submitterOrOptions
       ? undefined
       : submitterOrOptions.backgroundMode;
+  const goalStore =
+    "submit" in submitterOrOptions ? undefined : submitterOrOptions.goalStore;
+  const emitGoalPhysiology =
+    "submit" in submitterOrOptions
+      ? undefined
+      : submitterOrOptions.emitGoalPhysiology;
 
   return {
     name: "task",
@@ -358,7 +419,8 @@ export function makeTaskTool(
       "assistant message or pass a tasks array in one call. Foreground " +
       "awaits results; set run_in_background: true to keep working and " +
       "join later with wait_agents / job_wait (settlement notices also " +
-      "arrive in-session). " +
+      "arrive in-session). Prefer sponsor_goal_id when Objectives are active " +
+      "(anti-mitosis — debit local Energy instead of minting a child goal). " +
       VERDICT_IS_PREDICTION,
     parameters: TaskInputSchema,
     isConcurrencySafe: () => true,
@@ -377,12 +439,67 @@ export function makeTaskTool(
       }
       const inputs = resolved;
 
+      let deadlineWarning: string | undefined;
+      for (const input of inputs) {
+        const deadlineMode = deadlineEnforcementForInput(submitter, input);
+        if (deadlineMode === "not_enforced") {
+          return { content: DEADLINE_NOT_ENFORCED_MESSAGE, isError: true };
+        }
+        if (deadlineMode === "unknown") {
+          deadlineWarning = DEADLINE_UNKNOWN_WARNING;
+        }
+      }
+
       if (maxSubagents !== undefined && inputs.length > maxSubagents) {
         return {
           content: `maxSubagents reached: ${inputs.length} sub-agents requested (cap is ${maxSubagents}). Refused.`,
           isError: true,
         };
       }
+
+      const unitCost = spawnEnergyCost({
+        ...(args.cost_ceiling_usd !== undefined
+          ? { costCeilingUsd: args.cost_ceiling_usd }
+          : {}),
+        ...(args.work_budget !== undefined
+          ? { workUnits: args.work_budget }
+          : {}),
+      });
+      const antiMitosisNote = mitosisWarning({
+        store: goalStore,
+        sponsorGoalId: args.sponsor_goal_id,
+        ...(args.work_budget !== undefined
+          ? { workBudget: args.work_budget }
+          : {}),
+      });
+
+      /** Debit sponsor for the true child count (after fan-out expansion). */
+      const paySponsor = (
+        childCount: number,
+      ):
+        | { ok: true; energy?: number; cost: number }
+        | { ok: false; error: string } => {
+        const cost = unitCost * Math.max(1, childCount);
+        const sponsored = debitSponsor(
+          goalStore,
+          args.sponsor_goal_id,
+          cost,
+        );
+        if (!sponsored.ok) return sponsored;
+        if (
+          sponsored.energy !== undefined &&
+          args.sponsor_goal_id !== undefined
+        ) {
+          emitGoalPhysiology?.({
+            phase: "sponsor",
+            goalId: args.sponsor_goal_id,
+            energy: sponsored.energy,
+            cost,
+            detail: "task",
+          });
+        }
+        return { ok: true, cost, ...(sponsored.energy !== undefined ? { energy: sponsored.energy } : {}) };
+      };
 
       // ---- background path -------------------------------------------
       if (args.run_in_background === true) {
@@ -400,6 +517,30 @@ export function makeTaskTool(
             isError: true,
           };
         }
+        // Fan-out before debit so Energy matches real child count.
+        const backgroundInputs: SubagentInput[] = [];
+        for (const input of inputs) {
+          if (fanOutRegistry !== undefined) {
+            backgroundInputs.push(
+              ...resolveFanOutInputs(fanOutRegistry, input),
+            );
+          } else {
+            backgroundInputs.push(input);
+          }
+        }
+        if (
+          maxSubagents !== undefined &&
+          backgroundInputs.length > maxSubagents
+        ) {
+          return {
+            content: `maxSubagents reached: ${backgroundInputs.length} background sub-agents requested (cap is ${maxSubagents}). Refused.`,
+            isError: true,
+          };
+        }
+        const sponsored = paySponsor(backgroundInputs.length);
+        if (!sponsored.ok) {
+          return { content: sponsored.error, isError: true };
+        }
         try {
           const mode = args.background_mode ?? backgroundMode ?? "one-shot";
           const batch: Array<{
@@ -407,31 +548,21 @@ export function makeTaskTool(
             agent_id: string;
             status: string;
           }> = [];
-          // Fan-out in background → N job ids (one per leaf), not a refuse.
-          const backgroundInputs: SubagentInput[] = [];
-          for (const input of inputs) {
-            if (fanOutRegistry !== undefined) {
-              backgroundInputs.push(
-                ...resolveFanOutInputs(fanOutRegistry, input),
-              );
-            } else {
-              backgroundInputs.push(input);
-            }
-          }
-          if (
-            maxSubagents !== undefined &&
-            backgroundInputs.length > maxSubagents
-          ) {
-            return {
-              content: `maxSubagents reached: ${backgroundInputs.length} background sub-agents requested (cap is ${maxSubagents}). Refused.`,
-              isError: true,
-            };
-          }
           for (const input of backgroundInputs) {
+            const admitted = reserveCeilings(
+              [input.costCeilingUsd],
+              reserveSubagentBudget,
+            );
+            if (!admitted.ok) {
+              releaseCeilings(admitted.reserved, releaseSubagentBudget);
+              refundSponsor(goalStore, args.sponsor_goal_id, sponsored.cost);
+              return { content: admitted.reason, isError: true };
+            }
             const ids: { jobId: string; agentId: string } = {
               jobId: "",
               agentId: "",
             };
+            const ceiling = input.costCeilingUsd;
             const s = spawnBackgroundSubagent({
               submitter,
               jobs: backgroundJobs,
@@ -439,9 +570,13 @@ export function makeTaskTool(
               owner: ctx.session.id,
               mode,
               parentSignal: ctx.abortSignal,
-              ...(onSubagentComplete !== undefined
-                ? { onResult: onSubagentComplete }
-                : {}),
+              onResult: (result) => {
+                try {
+                  onSubagentComplete?.(result);
+                } finally {
+                  releaseSubagentBudget?.(ceiling);
+                }
+              },
               ...(onBackgroundSettle !== undefined
                 ? {
                     onSettle: (result) => {
@@ -478,9 +613,22 @@ export function makeTaskTool(
                 : { jobs: batch }),
               mode,
               hint: "wait_agents / job_status / job_output / job_wait observe; job_kill cancels; list_agents finds them later.",
+              ...(antiMitosisNote !== undefined
+                ? { anti_mitosis_warning: antiMitosisNote }
+                : {}),
+              ...(deadlineWarning !== undefined
+                ? { deadline_warning: deadlineWarning }
+                : {}),
+              ...(args.sponsor_goal_id !== undefined
+                ? {
+                    sponsor_goal_id: args.sponsor_goal_id,
+                    sponsor_energy: sponsored.energy,
+                  }
+                : {}),
             }),
           };
         } catch (err) {
+          refundSponsor(goalStore, args.sponsor_goal_id, sponsored.cost);
           return {
             content: `failed to start background sub-agent: ${err instanceof Error ? err.message : String(err)}`,
             isError: true,
@@ -493,6 +641,8 @@ export function makeTaskTool(
       if (inputs.length === 1) {
         const baseInput = inputs[0]!;
         let result: SubagentResult;
+        let sponsorEnergy: number | undefined;
+        let paidSponsorId: string | undefined;
         if (fanOutRegistry?.lookup(baseInput.capabilityTag) !== undefined) {
           const fanInputs = resolveFanOutInputs(fanOutRegistry, baseInput);
           if (fanInputs.length < 1) {
@@ -509,54 +659,186 @@ export function makeTaskTool(
               "maxSubagents exceeded by FanOutSpec",
             );
           } else {
-            const results = await mapBoundedParallel(
-              fanInputs,
-              maxParallel,
-              ctx.abortSignal,
-              (input) => submitter.submit(input, ctx.abortSignal),
-            );
-            if (results.length === 0) {
-              return {
-                content:
-                  "aborted: no fan-out sub-agents completed before abort",
-                isError: true,
-              };
+            const sponsored = paySponsor(fanInputs.length);
+            if (!sponsored.ok) {
+              return { content: sponsored.error, isError: true };
             }
-            result = aggregateFanOutResults(results);
-            if (results.length < fanInputs.length) {
-              result = markPartialAbort(
-                result,
-                results.length,
-                fanInputs.length,
+            const fanCeilings = fanInputs.map((i) => i.costCeilingUsd);
+            const fanReserve = reserveCeilings(
+              fanCeilings,
+              reserveSubagentBudget,
+            );
+            if (!fanReserve.ok) {
+              releaseCeilings(fanReserve.reserved, releaseSubagentBudget);
+              refundSponsor(goalStore, args.sponsor_goal_id, sponsored.cost);
+              return { content: fanReserve.reason, isError: true };
+            }
+            sponsorEnergy = sponsored.energy;
+            paidSponsorId = args.sponsor_goal_id;
+            try {
+              const results = await mapBoundedParallel(
+                fanInputs,
+                maxParallel,
+                ctx.abortSignal,
+                (input) => submitter.submit(input, ctx.abortSignal),
               );
+              if (results.length === 0) {
+                refundSponsor(goalStore, args.sponsor_goal_id, sponsored.cost);
+                return {
+                  content:
+                    "aborted: no fan-out sub-agents completed before abort",
+                  isError: true,
+                };
+              }
+              result = aggregateFanOutResults(results);
+              if (results.length < fanInputs.length) {
+                result = markPartialAbort(
+                  result,
+                  results.length,
+                  fanInputs.length,
+                );
+              }
+              if (onSubagentComplete) onSubagentComplete(result);
+            } finally {
+              releaseCeilings(fanCeilings, releaseSubagentBudget);
             }
           }
         } else {
-          result = await submitter.submit(baseInput, ctx.abortSignal);
+          const sponsored = paySponsor(1);
+          if (!sponsored.ok) {
+            return { content: sponsored.error, isError: true };
+          }
+          const oneReserve = reserveCeilings(
+            [baseInput.costCeilingUsd],
+            reserveSubagentBudget,
+          );
+          if (!oneReserve.ok) {
+            releaseCeilings(oneReserve.reserved, releaseSubagentBudget);
+            refundSponsor(goalStore, args.sponsor_goal_id, sponsored.cost);
+            return { content: oneReserve.reason, isError: true };
+          }
+          sponsorEnergy = sponsored.energy;
+          paidSponsorId = args.sponsor_goal_id;
+          try {
+            result = await submitter.submit(baseInput, ctx.abortSignal);
+            if (onSubagentComplete) onSubagentComplete(result);
+          } finally {
+            releaseCeilings(
+              [baseInput.costCeilingUsd],
+              releaseSubagentBudget,
+            );
+          }
         }
-        if (onSubagentComplete) onSubagentComplete(result);
-        return { content: result };
+        return attachTaskMeta(
+          result,
+          antiMitosisNote,
+          paidSponsorId,
+          sponsorEnergy,
+          deadlineWarning,
+        );
       }
 
       // Multi tasks[] foreground — bounded parallel, then aggregate
-      const results = await mapBoundedParallel(
-        inputs,
-        maxParallel,
-        ctx.abortSignal,
-        (input) => submitter.submit(input, ctx.abortSignal),
+      const sponsored = paySponsor(inputs.length);
+      if (!sponsored.ok) {
+        return { content: sponsored.error, isError: true };
+      }
+      const multiCeilings = inputs.map((i) => i.costCeilingUsd);
+      const multiReserve = reserveCeilings(
+        multiCeilings,
+        reserveSubagentBudget,
       );
-      if (results.length === 0) {
-        return {
-          content: "aborted: no sub-agents completed before abort",
-          isError: true,
-        };
+      if (!multiReserve.ok) {
+        releaseCeilings(multiReserve.reserved, releaseSubagentBudget);
+        refundSponsor(goalStore, args.sponsor_goal_id, sponsored.cost);
+        return { content: multiReserve.reason, isError: true };
       }
-      let result = aggregateFanOutResults(results);
-      if (results.length < inputs.length) {
-        result = markPartialAbort(result, results.length, inputs.length);
+      try {
+        const results = await mapBoundedParallel(
+          inputs,
+          maxParallel,
+          ctx.abortSignal,
+          (input) => submitter.submit(input, ctx.abortSignal),
+        );
+        if (results.length === 0) {
+          refundSponsor(goalStore, args.sponsor_goal_id, sponsored.cost);
+          return {
+            content: "aborted: no sub-agents completed before abort",
+            isError: true,
+          };
+        }
+        let result = aggregateFanOutResults(results);
+        if (results.length < inputs.length) {
+          result = markPartialAbort(result, results.length, inputs.length);
+        }
+        if (onSubagentComplete) onSubagentComplete(result);
+        return attachTaskMeta(
+          result,
+          antiMitosisNote,
+          args.sponsor_goal_id,
+          sponsored.energy,
+          deadlineWarning,
+        );
+      } finally {
+        releaseCeilings(multiCeilings, releaseSubagentBudget);
       }
-      if (onSubagentComplete) onSubagentComplete(result);
-      return { content: result };
+    },
+  };
+}
+
+/** Pre-admit child ceilings; rolls back partial reserves on refuse. */
+function reserveCeilings(
+  ceilings: ReadonlyArray<number>,
+  reserve:
+    | ((ceilingUsd: number) => SubagentBudgetAdmit)
+    | undefined,
+): SubagentBudgetAdmit & { reserved: number[] } {
+  if (reserve === undefined) return { ok: true, reserved: [] };
+  const reserved: number[] = [];
+  for (const c of ceilings) {
+    const admitted = reserve(c);
+    if (!admitted.ok) {
+      return { ok: false, reason: admitted.reason, reserved };
+    }
+    reserved.push(c);
+  }
+  return { ok: true, reserved };
+}
+
+function releaseCeilings(
+  ceilings: ReadonlyArray<number>,
+  release: ((ceilingUsd: number) => void) | undefined,
+): void {
+  if (release === undefined) return;
+  for (const c of ceilings) release(c);
+}
+
+function attachTaskMeta(
+  result: SubagentResult,
+  antiMitosisNote: string | undefined,
+  sponsorGoalId: string | undefined,
+  sponsorEnergy: number | undefined,
+  deadlineWarning?: string,
+): { content: SubagentResult | Record<string, unknown> } {
+  if (
+    antiMitosisNote === undefined &&
+    sponsorGoalId === undefined &&
+    deadlineWarning === undefined
+  ) {
+    return { content: result };
+  }
+  return {
+    content: {
+      ...result,
+      ...(antiMitosisNote !== undefined
+        ? { anti_mitosis_warning: antiMitosisNote }
+        : {}),
+      ...(sponsorGoalId !== undefined
+        ? { sponsor_goal_id: sponsorGoalId, sponsor_energy: sponsorEnergy }
+        : {}),
+      ...(deadlineWarning !== undefined
+        ? { deadline_warning: deadlineWarning }
+        : {}),
     },
   };
 }

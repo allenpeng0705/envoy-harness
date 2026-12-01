@@ -70,6 +70,8 @@ export function createExternalWorkerSubmitter(
 ): MeshSubmitter {
   const peerId = options.workerPeerId ?? worker.id;
   return {
+    // External transports only see AbortSignal — no wall-clock timer.
+    enforcesDeadline: false,
     async submit(input: SubagentInput, signal: AbortSignal): Promise<SubagentResult> {
       const startedAt = Date.now();
       try {

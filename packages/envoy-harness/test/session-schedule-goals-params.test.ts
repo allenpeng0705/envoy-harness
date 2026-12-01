@@ -53,4 +53,30 @@ describe("session schedule/goals params", () => {
       detail: "notes",
     });
   });
+
+  it("parses Wave 11 standing + anti-mitosis flags", () => {
+    expect(
+      parseSessionGoalsParams({
+        sessionId: "s1",
+        action: "create",
+        title: "Independent",
+        standing: "owner",
+        stillWantedIfParentGone: true,
+      }),
+    ).toEqual({
+      sessionId: "s1",
+      action: "create",
+      title: "Independent",
+      standing: "owner",
+      stillWantedIfParentGone: true,
+    });
+    expect(
+      parseSessionGoalsParams({
+        sessionId: "s1",
+        action: "create",
+        title: "Instrumental",
+        still_wanted_if_parent_gone: false,
+      }).stillWantedIfParentGone,
+    ).toBe(false);
+  });
 });

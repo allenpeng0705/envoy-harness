@@ -61,7 +61,7 @@ export interface RunParsedArgs {
   cwd: string | undefined;
   /** `--max-turns <n>`: max iterations for the agent loop. */
   maxTurns: number | undefined;
-  /** `--max-cost-usd <n>`: cost ceiling (Phase 2). */
+  /** `--max-cost-usd <n>`: cost ceiling USD. Omit or 0 = uncapped. */
   maxCostUsd: number | undefined;
   /**
    * `--auto-compact-tokens <n>`: auto-compact when estimated transcript

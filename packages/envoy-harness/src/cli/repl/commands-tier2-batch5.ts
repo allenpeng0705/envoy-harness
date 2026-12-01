@@ -120,7 +120,12 @@ const goalsCommand: ReplCommand = {
         }
         for (const g of list) {
           const detail = g.detail ? ` — ${g.detail.slice(0, 60)}` : "";
-          ctx.stdout.write(`- ${g.id} [${g.status}] ${g.title}${detail}\n`);
+          const q = g.quiescence
+            ? ` quiesce=${g.quiescence}${g.quiescenceKind ? `/${g.quiescenceKind}` : ""}`
+            : "";
+          ctx.stdout.write(
+            `- ${g.id} [${g.status}] E=${g.energy} ρ=${g.standing} ${g.title}${detail}${q}\n`,
+          );
         }
         return;
       }

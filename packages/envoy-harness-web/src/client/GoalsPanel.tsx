@@ -7,6 +7,13 @@ export interface GoalRow {
   status: string;
   createdAt: string;
   updatedAt: string;
+  standing?: string;
+  standingNote?: string;
+  entropy?: string;
+  energy?: number;
+  quiescence?: string;
+  quiescenceKind?: string;
+  quiescenceNote?: string;
 }
 
 export interface GoalsPanelProps {
@@ -97,7 +104,12 @@ export function GoalsPanel(props: GoalsPanelProps): JSX.Element {
         <p className="hint">
           Goals are off on this agent (enable with --goals / --power).
         </p>
-      ) : null}
+      ) : (
+        <p className="hint muted">
+          Objective spaces: local Energy · standing · Entropy · quiescence
+          (CAT research track).
+        </p>
+      )}
       {error ? <p className="error-inline">{error}</p> : null}
       <ul className="ops-list">
         {rows.length === 0 ? (
@@ -108,10 +120,34 @@ export function GoalsPanel(props: GoalsPanelProps): JSX.Element {
               <div className="ops-item-title">
                 <span className="mono">{row.id}</span>
                 <span className="ops-status">[{row.status}]</span>
+                {row.energy !== undefined ? (
+                  <span className="ops-status mono" title="Local Objective Energy">
+                    E={row.energy}
+                  </span>
+                ) : null}
+                {row.standing ? (
+                  <span className="ops-status" title="Standing">
+                    ρ={row.standing}
+                  </span>
+                ) : null}
               </div>
               <div className="ops-item-body">{row.title}</div>
               {row.detail ? (
                 <div className="ops-item-meta muted">{row.detail}</div>
+              ) : null}
+              {row.quiescence ? (
+                <div className="ops-item-meta">
+                  quiesce · {row.quiescence}
+                  {row.quiescenceKind ? ` / ${row.quiescenceKind}` : ""}
+                  {row.quiescenceNote ? ` — ${row.quiescenceNote}` : ""}
+                </div>
+              ) : null}
+              {row.entropy ? (
+                <div className="ops-item-meta muted mono" title={row.entropy}>
+                  σ · {row.entropy.length > 80
+                    ? `${row.entropy.slice(0, 80)}…`
+                    : row.entropy}
+                </div>
               ) : null}
             </li>
           ))

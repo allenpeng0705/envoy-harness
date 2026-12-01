@@ -313,6 +313,13 @@ export {
   type Usage,
 } from "./cost.js";
 
+export {
+  abortReasonText,
+  classifyBrake,
+  type BrakeInfo,
+  type BrakeKind,
+} from "./agent/brake.js";
+
 // Re-export the LLM adapters + provider dispatch (§14 of the design doc, F7)
 export {
   AnthropicAdapter,
@@ -561,10 +568,47 @@ export { makeScheduleTools } from "./schedule/tools.js";
 export {
   createGoalStore,
   type Goal,
+  type GoalCreateInput,
   type GoalStatus,
   type GoalStore,
+  type GoalUpdatePatch,
+  type FreshRelevance,
+  type QuiescenceReason,
+  type SemanticEquilibriumKind,
+  type StandingKind,
 } from "./goal/store.js";
+export {
+  ANTI_MITOSIS_MESSAGE,
+  OBJECTIVE_ENERGY_BIRTH,
+  OBJECTIVE_ENERGY_EPSILON,
+  OBJECTIVE_ENERGY_MAX,
+  applyEnergyStep,
+  clampEnergy,
+  defaultStatusForQuiescence,
+  maxFundedInterventions,
+  rechargeAmount,
+  warrantsIndependentObjective,
+} from "./goal/physiology.js";
 export { makeGoalTools } from "./goal/tools.js";
+export { toProtocolGoal } from "./goal/wire.js";
+export {
+  hydrateGoal,
+  toGoalView,
+  type GoalView,
+} from "./goal/view.js";
+export { buildGoalsFragment, GOALS_FRAGMENT_PRIORITY } from "./goal/inject.js";
+export {
+  debitSponsor,
+  mitosisWarning,
+  refundSponsor,
+  spawnEnergyCost,
+} from "./goal/sponsor.js";
+export {
+  applySoftGoalPhysiology,
+  pickPrimaryObjective,
+  EXPENSIVE_GOAL_TOOLS,
+  FACT_GOAL_TOOLS,
+} from "./goal/loop-hooks.js";
 export {
   makePresentTool,
   type PresentedDeliverable,
@@ -613,6 +657,10 @@ export {
   createExternalAgentWorker,
   createExternalWorkerSubmitter,
   registerExternalWorker,
+  DEADLINE_NOT_ENFORCED_MESSAGE,
+  DEADLINE_UNKNOWN_WARNING,
+  deadlineEnforcement,
+  deadlineEnforcementForInput,
   type DefaultBuildSubagentFactoryOptions,
   type FanOutCount,
   type FanOutSpec,
@@ -638,6 +686,7 @@ export {
   type ExternalWorkerKind,
   type ExternalWorkerSubmitterOptions,
   type ExternalWorkerTransport,
+  type DeadlineEnforcement,
   type SubagentRecord,
   type SubagentResult,
   type SubagentResultSigner,

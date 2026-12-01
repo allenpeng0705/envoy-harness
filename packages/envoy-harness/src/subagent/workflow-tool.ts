@@ -8,6 +8,20 @@
 import { z } from "zod";
 
 import type { Tool, ToolResult } from "../tools/types.js";
+import type { GoalStore } from "../goal/store.js";
+import type { GoalPhysiologyEmit } from "../goal/tools.js";
+import { roundTenths } from "../goal/physiology.js";
+import {
+  debitSponsor,
+  mitosisWarning,
+  refundSponsor,
+  spawnEnergyCost,
+} from "../goal/sponsor.js";
+import {
+  DEADLINE_NOT_ENFORCED_MESSAGE,
+  DEADLINE_UNKNOWN_WARNING,
+  deadlineEnforcementForInput,
+} from "./deadline.js";
 import type { MeshSubmitter, SubagentInput, SubagentResult } from "./types.js";
 import { parallel, pipeline } from "./workflow.js";
 
@@ -62,6 +76,14 @@ const WorkflowParams = z.object({
     .positive()
     .optional()
     .describe("Shared token budget across children (when usage is reported)."),
+  sponsor_goal_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Wave 11.3 — Objective that sponsors this workflow (anti-mitosis). " +
+        "Debits local Energy; refused when unaffordable.",
+    ),
 });
 
 function toInput(
@@ -99,11 +121,27 @@ export interface MakeWorkflowToolOptions {
   submitter: MeshSubmitter;
   maxSubagents?: number;
   onSubagentComplete?: (result: SubagentResult) => void;
+  /** Pre-admit child ceilings against parent remaining budget. */
+  reserveSubagentBudget?: (
+    ceilingUsd: number,
+  ) => { ok: true } | { ok: false; reason: string };
+  releaseSubagentBudget?: (ceilingUsd: number) => void;
+  /** Wave 11.3 — GoalStore for sponsor_goal_id Energy debit. */
+  goalStore?: GoalStore;
+  emitGoalPhysiology?: GoalPhysiologyEmit;
 }
 
 /** Build the blocking `workflow` tool bound to a mesh submitter. */
 export function makeWorkflowTool(options: MakeWorkflowToolOptions): Tool {
-  const { submitter, maxSubagents, onSubagentComplete } = options;
+  const {
+    submitter,
+    maxSubagents,
+    onSubagentComplete,
+    reserveSubagentBudget,
+    releaseSubagentBudget,
+    goalStore,
+    emitGoalPhysiology,
+  } = options;
 
   return {
     name: "workflow",
@@ -113,7 +151,7 @@ export function makeWorkflowTool(options: MakeWorkflowToolOptions): Tool {
       "steps in order, feeding each step the prior step's text. Blocks " +
       "until the workflow finishes (unlike run_in_background task). Prefer " +
       "this when you need structured parallel or sequential orchestration " +
-      "in one tool call.",
+      "in one tool call. Prefer sponsor_goal_id when Objectives are active.",
     parameters: WorkflowParams,
     // Exclusive: owns many child sessions; do not parallelize with other tools.
     async execute(args, ctx): Promise<ToolResult> {
@@ -124,6 +162,80 @@ export function makeWorkflowTool(options: MakeWorkflowToolOptions): Tool {
               onSubagentComplete(result);
             }
           : undefined;
+
+      if (maxSubagents !== undefined && tasks.length > maxSubagents) {
+        return {
+          content: `maxSubagents reached: ${tasks.length} workflow children requested (cap is ${maxSubagents}). Refused.`,
+          isError: true,
+        };
+      }
+
+      let deadlineWarning: string | undefined;
+      for (const t of tasks) {
+        const deadlineMode = deadlineEnforcementForInput(submitter, toInput(t));
+        if (deadlineMode === "not_enforced") {
+          return { content: DEADLINE_NOT_ENFORCED_MESSAGE, isError: true };
+        }
+        if (deadlineMode === "unknown") {
+          deadlineWarning = DEADLINE_UNKNOWN_WARNING;
+        }
+      }
+
+      // Prefer work_budget unit costing; else sum per-step cost_ceiling_usd
+      // so sponsorship matches equivalent task-tool pricing.
+      const energyCost =
+        args.work_budget !== undefined
+          ? spawnEnergyCost({ workUnits: args.work_budget }) *
+            Math.max(1, tasks.length)
+          : roundTenths(
+              tasks.reduce(
+                (sum: number, t: SubagentInput) =>
+                  sum + spawnEnergyCost({ costCeilingUsd: t.costCeilingUsd }),
+                0,
+              ),
+            );
+
+      const sponsored = debitSponsor(
+        goalStore,
+        args.sponsor_goal_id,
+        energyCost,
+      );
+      if (!sponsored.ok) {
+        return { content: sponsored.error, isError: true };
+      }
+      if (
+        sponsored.energy !== undefined &&
+        args.sponsor_goal_id !== undefined
+      ) {
+        emitGoalPhysiology?.({
+          phase: "sponsor",
+          goalId: args.sponsor_goal_id,
+          energy: sponsored.energy,
+          cost: energyCost,
+          detail: "workflow",
+        });
+      }
+      const antiMitosisNote = mitosisWarning({
+        store: goalStore,
+        sponsorGoalId: args.sponsor_goal_id,
+        ...(args.work_budget !== undefined
+          ? { workBudget: args.work_budget }
+          : {}),
+      });
+
+      const ceilings = tasks.map((t: SubagentInput) => t.costCeilingUsd);
+      const reserved: number[] = [];
+      if (reserveSubagentBudget !== undefined) {
+        for (const c of ceilings) {
+          const admitted = reserveSubagentBudget(c);
+          if (!admitted.ok) {
+            for (const x of reserved) releaseSubagentBudget?.(x);
+            refundSponsor(goalStore, args.sponsor_goal_id, energyCost);
+            return { content: admitted.reason, isError: true };
+          }
+          reserved.push(c);
+        }
+      }
 
       try {
         const budgetOpts = {
@@ -150,6 +262,18 @@ export function makeWorkflowTool(options: MakeWorkflowToolOptions): Tool {
               ...(out.budgetExhausted === true
                 ? { budget_exhausted: true }
                 : {}),
+              ...(antiMitosisNote !== undefined
+                ? { anti_mitosis_warning: antiMitosisNote }
+                : {}),
+              ...(deadlineWarning !== undefined
+                ? { deadline_warning: deadlineWarning }
+                : {}),
+              ...(args.sponsor_goal_id !== undefined
+                ? {
+                    sponsor_goal_id: args.sponsor_goal_id,
+                    sponsor_energy: sponsored.energy,
+                  }
+                : {}),
             }),
             ...(failed ? { isError: true } : {}),
           };
@@ -170,14 +294,29 @@ export function makeWorkflowTool(options: MakeWorkflowToolOptions): Tool {
             ...(out.budgetExhausted === true
               ? { budget_exhausted: true }
               : {}),
+            ...(antiMitosisNote !== undefined
+              ? { anti_mitosis_warning: antiMitosisNote }
+              : {}),
+            ...(deadlineWarning !== undefined
+              ? { deadline_warning: deadlineWarning }
+              : {}),
+            ...(args.sponsor_goal_id !== undefined
+              ? {
+                  sponsor_goal_id: args.sponsor_goal_id,
+                  sponsor_energy: sponsored.energy,
+                }
+              : {}),
           }),
           ...(failed ? { isError: true } : {}),
         };
       } catch (err) {
+        refundSponsor(goalStore, args.sponsor_goal_id, energyCost);
         return {
           content: err instanceof Error ? err.message : String(err),
           isError: true,
         };
+      } finally {
+        for (const c of reserved) releaseSubagentBudget?.(c);
       }
     },
   };

@@ -114,4 +114,20 @@ describe("traceEventToActivity", () => {
     });
     expect(a.summary.startsWith("hint —")).toBe(true);
   });
+
+  it("summarizes goal_physiology events", () => {
+    const a = traceEventToActivity({
+      kind: "goal_physiology",
+      ts: "2026-01-01T00:00:00.000Z",
+      phase: "sponsor",
+      goalId: "goal_1",
+      energy: 4.5,
+      cost: 0.5,
+      detail: "task",
+    });
+    expect(a.kind).toBe("goal_physiology");
+    expect(a.summary).toContain("sponsor");
+    expect(a.summary).toContain("goal_1");
+    expect(a.summary).toContain("E=4.5");
+  });
 });

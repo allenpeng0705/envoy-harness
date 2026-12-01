@@ -90,7 +90,8 @@ export interface ProtocolActivityEvent {
     | "cost_snapshot"
     | "context_compact"
     | "verifier_fired"
-    | "orchestration";
+    | "orchestration"
+    | "goal_physiology";
   ts: string;
   subagentOf?: string;
   /** Human-readable one-liner for terminals. */
@@ -609,12 +610,15 @@ export interface ProtocolSessionBackend {
     runAt?: string;
     everyMs?: number;
   }): Promise<ProtocolScheduleResult>;
-  /** Wave 8 — goals list/create (REPL `/goals` parity). */
+  /** Wave 8 — goals list/create (REPL `/goals` parity). Wave 11 Objective fields optional. */
   sessionGoals?(params: {
     sessionId: string;
     action: "list" | "create";
     title?: string;
     detail?: string;
+    standing?: string;
+    /** Anti-mitosis: false refuses create. */
+    stillWantedIfParentGone?: boolean;
   }): Promise<ProtocolGoalsResult>;
 }
 
@@ -638,7 +642,7 @@ export interface ProtocolScheduleResult {
   error?: string;
 }
 
-/** Wire shape for one goal (Wave 8). */
+/** Wire shape for one goal (Wave 8 + Wave 11 Objective space). */
 export interface ProtocolGoal {
   id: string;
   title: string;
@@ -646,6 +650,16 @@ export interface ProtocolGoal {
   status: string;
   createdAt: string;
   updatedAt: string;
+  /** CAT standing ρ. */
+  standing?: string;
+  standingNote?: string;
+  /** Semantic Entropy σ (prose). */
+  entropy?: string;
+  /** Local Energy E in tenths. */
+  energy?: number;
+  quiescence?: string;
+  quiescenceKind?: string;
+  quiescenceNote?: string;
 }
 
 export interface ProtocolGoalsResult {

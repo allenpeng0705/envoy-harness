@@ -1247,7 +1247,7 @@ export class AcpHost {
     };
   }
 
-  /** Wave 8 — list goals. */
+  /** Wave 8 — list goals (Wave 11 includes Objective-space fields). */
   async listGoals(): Promise<{
     goals: Array<{
       id: string;
@@ -1256,6 +1256,13 @@ export class AcpHost {
       status: string;
       createdAt: string;
       updatedAt: string;
+      standing?: string;
+      standingNote?: string;
+      entropy?: string;
+      energy?: number;
+      quiescence?: string;
+      quiescenceKind?: string;
+      quiescenceNote?: string;
     }>;
     enabled: boolean;
     error?: string;
@@ -1274,6 +1281,13 @@ export class AcpHost {
         status: string;
         createdAt: string;
         updatedAt: string;
+        standing?: string;
+        standingNote?: string;
+        entropy?: string;
+        energy?: number;
+        quiescence?: string;
+        quiescenceKind?: string;
+        quiescenceNote?: string;
       }>;
       enabled?: boolean;
       error?: string;
@@ -1285,10 +1299,12 @@ export class AcpHost {
     };
   }
 
-  /** Wave 8 — create a goal. */
+  /** Wave 8/11 — create a goal (Objective-space fields returned on wire). */
   async createGoal(input: {
     title: string;
     detail?: string;
+    standing?: string;
+    stillWantedIfParentGone?: boolean;
   }): Promise<{
     goal?: {
       id: string;
@@ -1297,6 +1313,13 @@ export class AcpHost {
       status: string;
       createdAt: string;
       updatedAt: string;
+      standing?: string;
+      standingNote?: string;
+      entropy?: string;
+      energy?: number;
+      quiescence?: string;
+      quiescenceKind?: string;
+      quiescenceNote?: string;
     };
     enabled: boolean;
     error?: string;
@@ -1309,6 +1332,10 @@ export class AcpHost {
       action: "create",
       title: input.title,
       ...(input.detail !== undefined ? { detail: input.detail } : {}),
+      ...(input.standing !== undefined ? { standing: input.standing } : {}),
+      ...(input.stillWantedIfParentGone !== undefined
+        ? { stillWantedIfParentGone: input.stillWantedIfParentGone }
+        : {}),
     })) as {
       goal?: {
         id: string;
@@ -1317,6 +1344,13 @@ export class AcpHost {
         status: string;
         createdAt: string;
         updatedAt: string;
+        standing?: string;
+        standingNote?: string;
+        entropy?: string;
+        energy?: number;
+        quiescence?: string;
+        quiescenceKind?: string;
+        quiescenceNote?: string;
       };
       enabled: boolean;
       error?: string;

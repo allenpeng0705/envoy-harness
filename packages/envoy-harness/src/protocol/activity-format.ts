@@ -178,16 +178,24 @@ export function traceEventToActivity(event: TraceEvent): ProtocolActivityEvent {
           : {}),
       };
     }
-    case "agent_end":
+    case "agent_end": {
+      const brakeBit =
+        event.brakeKind !== undefined
+          ? ` · brake=${event.brakeKind}`
+          : "";
       return {
         ...base,
         kind: "agent_end",
-        summary: `done — ${event.iterations} model turns, ${event.toolCalls} tool calls, $${event.metrics.costUsd.toFixed(4)}`,
+        summary: `done — ${event.iterations} model turns, ${event.toolCalls} tool calls, $${event.metrics.costUsd.toFixed(4)}${brakeBit}`,
         iterations: event.iterations,
         toolCalls: event.toolCalls,
         costUsd: event.metrics.costUsd,
         stopReason: event.stopReason,
+        ...(event.brakeDetail !== undefined
+          ? { message: event.brakeDetail }
+          : {}),
       };
+    }
     case "error": {
       const sev = event.severity ?? "failure";
       return {
@@ -211,10 +219,14 @@ export function traceEventToActivity(event: TraceEvent): ProtocolActivityEvent {
           : event.level === "exceeded"
             ? " (exceeded)"
             : "";
+      const proj =
+        event.projectedUsd !== undefined
+          ? ` (would $${event.projectedUsd.toFixed(4)})`
+          : "";
       return {
         ...base,
         kind: "cost_snapshot",
-        summary: `cost $${event.spentUsd.toFixed(4)}${ceil}${tag}`,
+        summary: `cost $${event.spentUsd.toFixed(4)}${ceil}${tag}${proj}`,
         costUsd: event.spentUsd,
       };
     }
@@ -241,6 +253,20 @@ export function traceEventToActivity(event: TraceEvent): ProtocolActivityEvent {
         ...base,
         kind: "orchestration",
         summary: bits.join(" · "),
+      };
+    }
+    case "goal_physiology": {
+      const bits: string[] = [
+        event.phase,
+        event.goalId,
+        `E=${event.energy}`,
+      ];
+      if (event.quiescence !== undefined) bits.push(event.quiescence);
+      if (event.detail !== undefined) bits.push(event.detail);
+      return {
+        ...base,
+        kind: "goal_physiology",
+        summary: `goal ${bits.join(" · ")}`,
       };
     }
   }

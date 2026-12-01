@@ -481,6 +481,7 @@ See [`docs/boundary.en.md`](./docs/boundary.en.md) for the package boundary cont
 
 - [`docs/design.en.md`](./docs/design.en.md) — the full design (English, source of truth)
 - [`docs/design.zh.md`](./docs/design.zh.md) — 中文版
+- [`docs/cat-objective-spaces.md`](./docs/cat-objective-spaces.md) — CAT Objective spaces (Energy / Entropy / standing / quiescence) research track
 - [`docs/boundary.en.md`](./docs/boundary.en.md) — package boundary one-pager (envoy-harness vs envoy-harness-adapter vs EnvoyMesh)
 - [`docs/mobile.md`](./docs/mobile.md) — Flutter / RN / native device tools, `--permission-preset mobile`, mesh device-worker
 - [`docs/webdev.md`](./docs/webdev.md) — Vite / Next / SPA browser tools, `--permission-preset webdev`, mesh browser-worker

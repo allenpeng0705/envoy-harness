@@ -219,8 +219,13 @@ export interface ToolExecutorContext {
    * When omitted, tools fall back to process.env.
    */
   readonly getShellEnv?: () => Record<string, string>;
-  /** Abort signal. The executor breaks out of the loop when aborted. */
+  /**
+   * Abort signal. Prefer {@link getAbortSignal} when the agent may
+   * replace its AbortController between turns (REPL cancel).
+   */
   readonly abortSignal: AbortSignal;
+  /** Live abort signal (per-turn controller). Falls back to {@link abortSignal}. */
+  readonly getAbortSignal?: () => AbortSignal;
   /** F10.2: cap on parallel sub-agent calls per turn. */
   readonly maxSubagents: number;
   /** F10.1: the mesh submitter. Drives the parallel-fan-out detection. */
@@ -311,6 +316,9 @@ export class ToolExecutor {
       cwd: ctx.cwd,
       hooks: ctx.hooks,
       abortSignal: ctx.abortSignal,
+      ...(ctx.getAbortSignal !== undefined
+        ? { getAbortSignal: ctx.getAbortSignal }
+        : {}),
       getSandboxPolicy: ctx.getSandboxPolicy,
       getSandboxExecutor: ctx.getSandboxExecutor,
       getApproval: ctx.getApproval,
@@ -319,6 +327,11 @@ export class ToolExecutor {
       ...(ctx.recordUndo !== undefined ? { recordUndo: ctx.recordUndo } : {}),
       ...(ctx.execWorld !== undefined ? { execWorld: ctx.execWorld } : {}),
     });
+  }
+
+  /** Live turn abort signal (supports per-turn AbortController reset). */
+  private liveAbortSignal(): AbortSignal {
+    return this.ctx.getAbortSignal?.() ?? this.ctx.abortSignal;
   }
 
   /**
@@ -422,7 +435,7 @@ export class ToolExecutor {
   ): Promise<void> {
     let i = 0;
     while (i < calls.length) {
-      if (this.ctx.abortSignal.aborted) break;
+      if (this.liveAbortSignal().aborted) break;
       const call = calls[i]!;
       if (!this.isCallConcurrencySafe(call)) {
         await this.execute(call, iteration);
@@ -469,7 +482,7 @@ export class ToolExecutor {
       calls,
       maxParallel:
         this.ctx.getMaxParallelToolCalls?.() ?? DEFAULT_MAX_PARALLEL_TOOL_CALLS,
-      signal: this.ctx.abortSignal,
+      signal: this.liveAbortSignal(),
       runOne: (call, sink) => this.execute(call, iteration, sink),
       commit: (result) =>
         this.appendToolResult(result.id, result.content, result.isError),
@@ -694,14 +707,14 @@ export class ToolExecutor {
         args: call.args,
         question: preDecision.question,
         ...(preDecision.options ? { options: preDecision.options } : {}),
-        signal: this.ctx.abortSignal,
+        signal: this.liveAbortSignal(),
       };
       const askHandler = this.ctx.getAskHandler();
       const decision = askHandler
         ? await askHandler(askReq)
         : { kind: "deny" as const, reason: "no ask handler configured" };
       // Host may have cancelled while the permission dialog was open.
-      if (this.ctx.abortSignal.aborted) {
+      if (this.liveAbortSignal().aborted) {
         this.ctx.emit({
           kind: "tool_call",
           ts: new Date().toISOString(),
@@ -868,7 +881,7 @@ export class ToolExecutor {
       // strategy.
       const timeoutOutcome = await runWithToolTimeout({
         timeoutMs: registeredTool.timeoutMs,
-        signal: this.ctx.abortSignal,
+        signal: this.liveAbortSignal(),
         body: (toolSignal) =>
           registeredTool.execute(parsed.data, {
             ...this.escalation.buildToolContext(toolSignal),

@@ -80,8 +80,61 @@ import {
 } from "../llm/retry.js";
 import { totalTokens } from "../context/budget.js";
 import { wouldExceedCostCeiling } from "../cost.js";
+import { abortReasonText } from "./brake.js";
 import { compactMessagesBudget } from "./compact.js";
 import { summarizeDroppedMessages } from "../protocol/session-ops.js";
+import { applySoftGoalPhysiology } from "../goal/loop-hooks.js";
+
+/**
+ * Shared abort exit: classify brake + optional transcript note.
+ * Hard brakes (cost / cancel / durability) stay distinct from soft Energy.
+ */
+function abortedResult(
+  agent: Agent,
+  iterations: number,
+  reason: unknown,
+  opts?: {
+    content?: ContentBlock[];
+    /** When false, skip session.append (startup must not poison resume). */
+    appendTranscript?: boolean;
+  },
+): AgentResult {
+  agent.noteBrake(reason);
+  const existing = opts?.content;
+  const alreadyNoted =
+    existing !== undefined &&
+    existing.some(
+      (b) =>
+        b.type === "text" &&
+        (b.text.includes("[aborted]") ||
+          b.text.includes("[blocked]") ||
+          b.text.includes("[model error]")),
+    );
+  if (alreadyNoted && existing !== undefined) {
+    if (opts?.appendTranscript !== false) {
+      const last = existing[existing.length - 1];
+      if (
+        last !== undefined &&
+        last.type === "text" &&
+        (last.text.includes("[aborted]") ||
+          last.text.includes("[blocked]") ||
+          last.text.includes("[model error]"))
+      ) {
+        agent.session.appendMessage("assistant", [last]);
+      }
+    }
+    return agent.makeResult(existing, "aborted", iterations);
+  }
+  const note: ContentBlock = {
+    type: "text",
+    text: `\n\n[aborted] ${abortReasonText(reason)}`,
+  };
+  const content = existing !== undefined ? [...existing, note] : [note];
+  if (opts?.appendTranscript !== false) {
+    agent.session.appendMessage("assistant", [note]);
+  }
+  return agent.makeResult(content, "aborted", iterations);
+}
 
 /** Injected when a phase has ≤2 iterations left. */
 const NEAR_BUDGET_HINT =
@@ -287,7 +340,10 @@ async function runAgentTurn(
       });
       // Do not append to the transcript — a durable assistant note would
       // make the next run look like a resume and skip Setup forever.
-      return agent.makeResult([note], "aborted", 0);
+      return abortedResult(agent, 0, `startup hook refused: ${startup.blocked}`, {
+        content: [note],
+        appendTranscript: false,
+      });
     }
   }
 
@@ -311,6 +367,9 @@ async function runAgentTurn(
       ? { skillCatalogDigest: agent.skillCatalogDigest }
       : {}),
     ...(plan !== undefined ? { plan } : {}),
+    ...(agent.goalStore !== undefined
+      ? { goals: agent.goalStore.list() }
+      : {}),
     collaborationMode: collaborationMode.kind,
   });
   agent.skillCatalogDigest = turnCtx.skillCatalogDigest;
@@ -341,8 +400,12 @@ async function runAgentTurn(
       iteration: 0,
       message: `UserPromptSubmit hook blocked the prompt: ${userPromptSubmit.blocked}`,
     });
-    agent.session.appendMessage("assistant", [note]);
-    return agent.makeResult([note], "aborted", 0);
+    return abortedResult(
+      agent,
+      0,
+      `UserPromptSubmit hook rejected this prompt: ${userPromptSubmit.blocked}`,
+      { content: [note] },
+    );
   }
 
   // Add-on F — input guard (next to UserPromptSubmit; fail-open).
@@ -370,8 +433,7 @@ async function runAgentTurn(
         iteration: 0,
         message: reason,
       });
-      agent.session.appendMessage("assistant", [note]);
-      return agent.makeResult([note], "aborted", 0);
+      return abortedResult(agent, 0, reason, { content: [note] });
     }
 
     // Add-on B — model router (turn-start; skip when host locked model).
@@ -498,7 +560,11 @@ async function runAgentTurn(
   phaseLoop: for (;;) {
   while (phaseIterations < agent.maxIterations) {
     if (agent.abortController.signal.aborted) {
-      return agent.makeResult([], "aborted", iterations);
+      return abortedResult(
+        agent,
+        iterations,
+        agent.abortController.signal.reason ?? "aborted",
+      );
     }
     phaseIterations++;
     iterations++;
@@ -603,8 +669,12 @@ async function runAgentTurn(
             type: "text",
             text: durabilityRefusalMessage(durable.message),
           };
-          agent.session.appendMessage("assistant", [note]);
-          return agent.makeResult([note], "aborted", iterations);
+          return abortedResult(
+            agent,
+            iterations,
+            `durability: ${durable.message}`,
+            { content: [note] },
+          );
         }
       }
 
@@ -654,8 +724,7 @@ async function runAgentTurn(
             type: "text",
             text: `[aborted] ${reason}`,
           };
-          agent.session.appendMessage("assistant", [note]);
-          return agent.makeResult([note], "aborted", iterations);
+          return abortedResult(agent, iterations, reason, { content: [note] });
         }
       }
 
@@ -713,7 +782,11 @@ async function runAgentTurn(
       });
     } catch (err) {
       if (agent.abortController.signal.aborted) {
-        return agent.makeResult([], "aborted", iterations);
+        return abortedResult(
+          agent,
+          iterations,
+          agent.abortController.signal.reason ?? "aborted",
+        );
       }
       // A failure that survived retry (non-transient, or retries
       // exhausted) is surfaced as a synthetic assistant message so the
@@ -728,14 +801,13 @@ async function runAgentTurn(
         iteration: iterations,
         message: `model error: ${message}`,
       });
-      agent.session.appendMessage("assistant", [
-        { type: "text", text: `[model error] ${message}` },
-      ]);
-      return agent.makeResult(
-        [{ type: "text", text: `[model error] ${message}` }],
-        "aborted",
-        iterations,
-      );
+      const note: ContentBlock = {
+        type: "text",
+        text: `[model error] ${message}`,
+      };
+      return abortedResult(agent, iterations, `model error: ${message}`, {
+        content: [note],
+      });
     }
 
     // Self-healing: an empty response (no text, no tools) is almost
@@ -761,7 +833,12 @@ async function runAgentTurn(
     // its own price). Unknown model + missing usage = 0 cost
     // (graceful default for FakeModel / local).
     if (agent.abortController.signal.aborted) {
-      return agent.makeResult(response.content, "aborted", iterations);
+      return abortedResult(
+        agent,
+        iterations,
+        agent.abortController.signal.reason ?? "aborted",
+        { content: [...response.content] },
+      );
     }
 
     if (response.usage) {
@@ -822,16 +899,9 @@ async function runAgentTurn(
         // result content so the model/user sees why the run
         // stopped (v0 omitted this — the user saw a silent
         // "aborted" stop reason with the last response text).
-        const note: ContentBlock = {
-          type: "text",
-          text: `\n\n[aborted] ${reason}`,
-        };
-        agent.session.appendMessage("assistant", [note]);
-        return agent.makeResult(
-          [...response.content, note],
-          "aborted",
-          iterations,
-        );
+        return abortedResult(agent, iterations, reason, {
+          content: [...response.content],
+        });
       }
     }
 
@@ -914,10 +984,21 @@ async function runAgentTurn(
     // is the driver; the host doesn't opt in.
     await agent.executor.executeMany(toolCalls, iterations);
 
+    // Hard brake: sub-agent cost (or host cancel) may abort during tools.
+    // Exit before another model call — do not wait for the next loop poll.
+    if (agent.abortController.signal.aborted) {
+      return abortedResult(
+        agent,
+        iterations,
+        agent.abortController.signal.reason ?? "aborted",
+      );
+    }
+
     // 5b. Self-healing: detect repeated identical tool failures and
     // inject a corrective message so the model changes approach instead
     // of looping on the same error (e.g. a nameless bash call).
     // Also remind on identical *successful* repeats (separate streak).
+    const successfulToolNames: string[] = [];
     for (const call of toolCalls) {
       const result = findToolResult(agent.session.messages, call.id);
       const signature = `${call.name}\u0000${JSON.stringify(call.args)}`;
@@ -949,6 +1030,7 @@ async function runAgentTurn(
         }
         continue;
       }
+      successfulToolNames.push(call.name);
       // Success: reset failure streak; bump success streak.
       toolFailureCounts.delete(signature);
       const successCount = (toolSuccessCounts.get(signature) ?? 0) + 1;
@@ -961,6 +1043,38 @@ async function runAgentTurn(
           `[system] You called tool \`${call.name}\` with the same arguments ${successCount} times successfully. ` +
           `If you already have what you need, stop repeating that call and continue with the next step or answer.`;
         agent.session.appendMessage("user", [{ type: "text", text: reminder }]);
+      }
+    }
+
+    // Wave 11.2 — soft Objective Energy debit/recharge (never aborts the turn).
+    if (agent.goalStore !== undefined) {
+      const soft = applySoftGoalPhysiology({
+        store: agent.goalStore,
+        toolNames: toolCalls.map((c) => c.name),
+        successfulToolNames,
+        emit: (e) => {
+          agent.emit({
+            kind: "goal_physiology",
+            ts: new Date().toISOString(),
+            phase: e.phase,
+            goalId: e.goalId,
+            energy: e.energy,
+            ...(e.detail !== undefined ? { detail: e.detail } : {}),
+            ...(e.relevance !== undefined ? { relevance: e.relevance } : {}),
+            ...(e.quiescence !== undefined
+              ? { quiescence: e.quiescence }
+              : {}),
+            ...(e.quiescenceKind !== undefined
+              ? { quiescenceKind: e.quiescenceKind }
+              : {}),
+            ...(e.cost !== undefined ? { cost: e.cost } : {}),
+          });
+        },
+      });
+      if (soft.hint !== undefined) {
+        agent.session.appendMessage("user", [
+          { type: "text", text: soft.hint },
+        ]);
       }
     }
 

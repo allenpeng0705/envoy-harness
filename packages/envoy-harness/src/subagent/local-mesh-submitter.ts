@@ -177,6 +177,8 @@ export interface LocalMeshSubmitterOptions {
 export class LocalMeshSubmitter
   implements MeshSubmitter, ContinuableSubmitter
 {
+  /** Wall-clock `deadlineMs` via continuable interrupt timer. */
+  readonly enforcesDeadline = true as const;
   private readonly buildSubagent: (input: SubagentInput) => Agent;
   private readonly workerPeerId: string;
   private readonly signer: SubagentResultSigner | undefined;

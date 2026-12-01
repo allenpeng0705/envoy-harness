@@ -127,3 +127,11 @@ export {
   type ExternalWorkerSubmitterOptions,
   type ExternalWorkerTransport,
 } from "./external-worker.js";
+
+export {
+  DEADLINE_NOT_ENFORCED_MESSAGE,
+  DEADLINE_UNKNOWN_WARNING,
+  deadlineEnforcement,
+  deadlineEnforcementForInput,
+  type DeadlineEnforcement,
+} from "./deadline.js";

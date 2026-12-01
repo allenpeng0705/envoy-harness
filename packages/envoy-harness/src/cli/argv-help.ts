@@ -28,7 +28,7 @@ export function formatHelp(version: string): string {
     "  --base-url <url>       override provider API base (OpenAI-/Anthropic-compatible)",
     "  --cwd <path>           override working directory",
     "  --max-turns <n>        agent loop iteration cap per phase (default 50 one-shot / 200 REPL+ACP)",
-    "  --max-cost-usd <n>     cost ceiling (default 5.00 one-shot; uncapped REPL)",
+    "  --max-cost-usd <n>     cost ceiling USD (default 5.00 one-shot; uncapped REPL). Omit or 0 = uncapped (not a $0 budget). Includes rolled-up sub-agent spend.",
     "  --auto-compact-tokens <n>  auto-compact above N estimated tokens (default 100000; 0=off)",
     "  --auto-compact-keep <n>    budget compact keep-target (default 60000)",
     "  --trace-file <path>    append JSONL TraceEvent lines to a file",

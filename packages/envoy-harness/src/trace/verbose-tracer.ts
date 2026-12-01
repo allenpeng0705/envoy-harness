@@ -62,5 +62,17 @@ export function formatVerbose(event: TraceEvent): string {
       if (event.detail !== undefined) bits.push(event.detail);
       return `[verbose] orchestration ${bits.join(" ")}`;
     }
+    case "goal_physiology": {
+      const bits: string[] = [
+        event.phase,
+        event.goalId,
+        `E=${event.energy}`,
+      ];
+      if (event.cost !== undefined) bits.push(`cost=${event.cost}`);
+      if (event.relevance !== undefined) bits.push(event.relevance);
+      if (event.quiescence !== undefined) bits.push(event.quiescence);
+      if (event.detail !== undefined) bits.push(event.detail);
+      return `[verbose] goal_physiology ${bits.join(" ")}`;
+    }
   }
 }

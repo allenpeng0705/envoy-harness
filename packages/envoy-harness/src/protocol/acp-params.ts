@@ -1038,12 +1038,14 @@ export function parseSessionScheduleParams(params: unknown): {
   };
 }
 
-/** Wave 8 — goals list/create. */
+/** Wave 8 — goals list/create. Wave 11 — optional standing / anti-mitosis. */
 export function parseSessionGoalsParams(params: unknown): {
   sessionId: string;
   action: "list" | "create";
   title?: string;
   detail?: string;
+  standing?: string;
+  stillWantedIfParentGone?: boolean;
 } {
   if (params === null || typeof params !== "object") {
     throw new JsonRpcError("invalid params", JsonRpcErrorCode.INVALID_PARAMS);
@@ -1052,6 +1054,9 @@ export function parseSessionGoalsParams(params: unknown): {
     action?: unknown;
     title?: unknown;
     detail?: unknown;
+    standing?: unknown;
+    stillWantedIfParentGone?: unknown;
+    still_wanted_if_parent_gone?: unknown;
   };
   const sessionId = readSessionId(params);
   const action = obj.action ?? "list";
@@ -1069,6 +1074,14 @@ export function parseSessionGoalsParams(params: unknown): {
     typeof obj.detail === "string" && obj.detail.trim().length > 0
       ? obj.detail.trim()
       : undefined;
+  const standing =
+    typeof obj.standing === "string" && obj.standing.trim().length > 0
+      ? obj.standing.trim()
+      : undefined;
+  const rawMitosis =
+    obj.stillWantedIfParentGone ?? obj.still_wanted_if_parent_gone;
+  const stillWantedIfParentGone =
+    typeof rawMitosis === "boolean" ? rawMitosis : undefined;
   if (action === "create" && title === undefined) {
     throw new JsonRpcError(
       "create requires title",
@@ -1080,5 +1093,9 @@ export function parseSessionGoalsParams(params: unknown): {
     action,
     ...(title !== undefined ? { title } : {}),
     ...(detail !== undefined ? { detail } : {}),
+    ...(standing !== undefined ? { standing } : {}),
+    ...(stillWantedIfParentGone !== undefined
+      ? { stillWantedIfParentGone }
+      : {}),
   };
 }

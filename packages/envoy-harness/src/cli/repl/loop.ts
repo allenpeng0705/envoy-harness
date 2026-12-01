@@ -532,7 +532,8 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
         try {
           // Wave 3 — claim due schedules into the inbox before the turn.
           agent.tickSchedules();
-          const result = await agent.run(line);
+          const { withSigintAbort } = await import("../run/wire-sigint-abort.js");
+          const result = await withSigintAbort(agent, () => agent.run(line));
           const text = result.content
             .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
             .map((b) => b.text)

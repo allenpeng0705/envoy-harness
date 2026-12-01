@@ -179,6 +179,31 @@ export class CostTracker {
     if (opts.ceilingUsd !== undefined) this.ceilingUsd = opts.ceilingUsd;
   }
 
+  /**
+   * Project totals if `usage` were added (no mutation). Used by
+   * compact/summarize to refuse billing that would breach the ceiling.
+   */
+  projectAddUsage(usage: Usage, modelOverride?: string): RunCost {
+    const cache = usage.cacheReadTokens ?? 0;
+    const billed =
+      modelOverride !== undefined && modelOverride.length > 0
+        ? modelOverride
+        : this.model;
+    const delta = computeCost(
+      billed,
+      usage.inputTokens,
+      usage.outputTokens,
+      this.pricing,
+      cache,
+    );
+    return {
+      inputTokens: this.inputTokens + usage.inputTokens,
+      outputTokens: this.outputTokens + usage.outputTokens,
+      costUsd: this.costUsd + delta,
+      cacheReadTokens: this.cacheReadTokens + cache,
+    };
+  }
+
   addUsage(usage: Usage, modelOverride?: string): void {
     const cache = usage.cacheReadTokens ?? 0;
     this.inputTokens += usage.inputTokens;

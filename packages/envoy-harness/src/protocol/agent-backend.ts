@@ -4,6 +4,8 @@
 
 import type { MemoryStore } from "../memories/store.js";
 import type { Agent } from "../agent.js";
+import { toProtocolGoal } from "../goal/wire.js";
+import type { StandingKind } from "../goal/store.js";
 import {
   createDecisionClient,
   decisionConfigPublic,
@@ -867,33 +869,23 @@ export function createAgentSessionBackend(
     async sessionGoals(params) {
       const live = requireLive(sessions, params.sessionId);
       if (params.action === "list") {
-        const goals = live.agent.listGoals().map((g) => ({
-          id: g.id,
-          title: g.title,
-          status: g.status,
-          createdAt: g.createdAt,
-          updatedAt: g.updatedAt,
-          ...(g.detail !== undefined ? { detail: g.detail } : {}),
-        }));
         return {
-          goals,
+          goals: live.agent.listGoals().map(toProtocolGoal),
           enabled: live.agent.tools.has("create_goal"),
         };
       }
       try {
+        const standing = params.standing as StandingKind | undefined;
         const goal = live.agent.createGoal({
           title: params.title!,
           ...(params.detail !== undefined ? { detail: params.detail } : {}),
+          ...(params.stillWantedIfParentGone !== undefined
+            ? { stillWantedIfParentGone: params.stillWantedIfParentGone }
+            : {}),
+          ...(standing !== undefined ? { standing } : {}),
         });
         return {
-          goal: {
-            id: goal.id,
-            title: goal.title,
-            status: goal.status,
-            createdAt: goal.createdAt,
-            updatedAt: goal.updatedAt,
-            ...(goal.detail !== undefined ? { detail: goal.detail } : {}),
-          },
+          goal: toProtocolGoal(goal),
           enabled: true,
         };
       } catch (err) {

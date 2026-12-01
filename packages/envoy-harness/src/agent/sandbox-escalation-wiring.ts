@@ -49,6 +49,8 @@ export interface ToolCallSurfaceDeps {
   readonly cwd: string;
   readonly hooks: HookFirer | undefined;
   readonly abortSignal: AbortSignal;
+  /** Live abort signal when the agent replaces AbortController between turns. */
+  readonly getAbortSignal?: () => AbortSignal;
   readonly getSandboxPolicy: () => SandboxPolicy;
   readonly getSandboxExecutor: () => SandboxExecutor | undefined;
   readonly getApproval: () => AskForApproval;
@@ -121,13 +123,14 @@ export function createToolCallSurfaces(
     if (askHandler === undefined) {
       return { kind: "deny", reason: "no ask handler configured" };
     }
+    const abortSignal = deps.getAbortSignal?.() ?? deps.abortSignal;
     const decision = await askHandler({
       tool: request.tool,
       args: { command: request.subject, path: request.denial.path },
       question,
-      signal: deps.abortSignal,
+      signal: abortSignal,
     });
-    if (deps.abortSignal.aborted) {
+    if (abortSignal.aborted) {
       return { kind: "deny", reason: "cancelled while awaiting escalation" };
     }
     if (decision.kind === "deny") {

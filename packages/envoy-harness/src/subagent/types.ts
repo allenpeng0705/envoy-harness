@@ -286,6 +286,14 @@ export interface SubagentRecord {
 export interface MeshSubmitter {
   submit(input: SubagentInput, signal: AbortSignal): Promise<SubagentResult>;
   /**
+   * When `true`, `deadlineMs` is enforced with a wall-clock
+   * interrupt (local continuable path). When `false`, the
+   * submitter declares it cannot enforce deadlines — `task`
+   * refuses rather than advertising a hard deadline. When
+   * omitted, enforcement is unknown (warning attached; run continues).
+   */
+  enforcesDeadline?: boolean;
+  /**
    * F17.6: optional. Returns a snapshot of the
    * sub-agents this submitter has spawned (or is
    * currently spawning). v0: optional — the

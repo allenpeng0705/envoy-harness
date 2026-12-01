@@ -101,8 +101,8 @@ describe("goals + present", () => {
   it("creates and updates goals", async () => {
     const store = createGoalStore();
     const tools = makeGoalTools(store);
-    const create = tools[0]!;
-    const update = tools[2]!;
+    const create = tools.find((t) => t.name === "create_goal")!;
+    const update = tools.find((t) => t.name === "update_goal")!;
     const ctx = makeCtx();
     const created = JSON.parse(
       String((await create.execute({ title: "Ship gaps" }, ctx)).content),

@@ -630,8 +630,9 @@ export async function runAgent(
   const disposePeers = await wireCliPeers({ parsed, configLayer, stderr });
 
   try {
-    // 4. Run the loop.
-    const result = await agent.run(prompt);
+    // 4. Run the loop (SIGINT → agent.abort, same idea as ACP cancel).
+    const { withSigintAbort } = await import("./wire-sigint-abort.js");
+    const result = await withSigintAbort(agent, () => agent.run(prompt));
 
     // F-fix: make sure the transcript is durable before the CLI
     // returns (PersistedSession's appends are fire-and-forget).
