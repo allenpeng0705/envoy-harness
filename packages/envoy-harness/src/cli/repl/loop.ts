@@ -203,6 +203,7 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
       skills: environment.skills,
       enableToolSearch: true,
       sandboxPolicy: wired.sandboxPolicy,
+      protectCredentialFiles: true,
       ...(mcpWire !== undefined ? { mcpClients: mcpWire.registry } : {}),
       ...(configLayer.shellEnvironmentPolicy !== undefined
         ? { shellEnvironmentPolicy: configLayer.shellEnvironmentPolicy }

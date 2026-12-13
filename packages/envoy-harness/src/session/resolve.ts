@@ -29,6 +29,7 @@ import {
   type SessionMetadata,
 } from "../index.js";
 import type { ParsedArgs } from "../cli/argv.js";
+import { buildForkMetadata } from "./resume-permissions.js";
 
 /**
  * Resolve the session for a CLI invocation. The
@@ -150,19 +151,16 @@ export async function resolveSession(
         EXIT_USAGE,
       );
     }
-    // Create a new persisted session with a fresh id.
-    // Inherit the source's title if set, else use the new
-    // session's title (the user can /rename later).
-    const newMeta: SessionMetadata = {
-      cwd: meta.cwd,
-      ...(meta.permissionMode !== undefined
-        ? { permissionMode: meta.permissionMode }
+    // Inherit source permission/cwd unless the CLI explicitly overrode them.
+    // Do not copy plan/goals/inbox — side-fork isolation.
+    const newMeta = buildForkMetadata(source.metadata, source.id, meta, {
+      ...(parsed.sandbox !== undefined
+        ? { permissionMode: parsed.sandbox }
         : {}),
-      startedAt: meta.startedAt,
-      title: source.metadata.title ?? meta.title ?? "forked session",
-    };
+      ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+    });
     const forked = await store.createWithId(newSessionId(), newMeta);
-    // Copy the source's messages.
+    // Copy the source's messages (goals stay cleared — new Agent GoalStore).
     for (const m of source.messages) {
       forked.appendMessage(m.role, m.content);
     }

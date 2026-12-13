@@ -169,6 +169,12 @@ export interface ToolContext {
    * own sandbox.
    */
   requestSandboxEscalation?: import("../sandbox/escalation.js").SandboxEscalationHandler;
+  /**
+   * When true, refuse read/write/edit of credential-looking paths even
+   * under writable roots (Codex `protect_credential_files`). Opt-in via
+   * {@link import("../agent.js").AgentOptions.protectCredentialFiles}.
+   */
+  protectCredentialFiles?: boolean;
 }
 
 // ---------------------------------------------------------------------------

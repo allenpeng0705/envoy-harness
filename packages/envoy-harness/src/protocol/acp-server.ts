@@ -263,6 +263,30 @@ export function attachAcpServer(options: AcpServerOptions): () => void {
         return { cancelled: true };
       }
 
+      case "session/steer": {
+        assertInitialized(initialized);
+        if (backend.steer === undefined) {
+          throw new JsonRpcError(
+            "session/steer is not supported by this backend",
+            JsonRpcErrorCode.METHOD_NOT_FOUND,
+          );
+        }
+        const sessionId = readSessionId(params);
+        const content =
+          typeof (params as { content?: unknown }).content === "string"
+            ? (params as { content: string }).content
+            : typeof (params as { text?: unknown }).text === "string"
+              ? (params as { text: string }).text
+              : undefined;
+        if (content === undefined || content.length === 0) {
+          throw new JsonRpcError(
+            "session/steer requires non-empty content or text",
+            JsonRpcErrorCode.INVALID_PARAMS,
+          );
+        }
+        return backend.steer({ sessionId, content });
+      }
+
       case "peers/list": {
         assertInitialized(initialized);
         return { peers: backend.listPeers?.() ?? [] };

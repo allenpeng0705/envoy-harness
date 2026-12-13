@@ -203,6 +203,10 @@ export interface ToolExecutorContext {
    */
   readonly getSandboxExecutor: () => SandboxExecutor | undefined;
   /**
+   * Opt-in credential-path denials (Codex protect_credential_files).
+   */
+  readonly getProtectCredentialFiles?: () => boolean;
+  /**
    * The live ask handler. Read at call time so a
    * future host swap takes effect on the next ask.
    * For F9.1 per-call approval.
@@ -321,6 +325,9 @@ export class ToolExecutor {
         : {}),
       getSandboxPolicy: ctx.getSandboxPolicy,
       getSandboxExecutor: ctx.getSandboxExecutor,
+      ...(ctx.getProtectCredentialFiles !== undefined
+        ? { getProtectCredentialFiles: ctx.getProtectCredentialFiles }
+        : {}),
       getApproval: ctx.getApproval,
       getAskHandler: ctx.getAskHandler,
       ...(ctx.getShellEnv !== undefined ? { getShellEnv: ctx.getShellEnv } : {}),
@@ -435,7 +442,12 @@ export class ToolExecutor {
   ): Promise<void> {
     let i = 0;
     while (i < calls.length) {
-      if (this.liveAbortSignal().aborted) break;
+      if (this.liveAbortSignal().aborted) {
+        // Close remaining calls so the transcript never has dangling
+        // tool_call blocks (DSH cancel / OpenAI pairing contract).
+        this.closeSkippedCalls(calls.slice(i));
+        break;
+      }
       const call = calls[i]!;
       if (!this.isCallConcurrencySafe(call)) {
         await this.execute(call, iteration);
@@ -457,6 +469,19 @@ export class ToolExecutor {
       } else {
         await this.executeBoundedParallel(group, iteration);
       }
+    }
+  }
+
+  /** Append error tool_results for calls never started (abort mid-batch). */
+  private closeSkippedCalls(
+    calls: ReadonlyArray<Extract<ContentBlock, { type: "tool_call" }>>,
+  ): void {
+    for (const call of calls) {
+      this.appendToolResult(
+        call.id,
+        "not executed: the turn was aborted before this call started",
+        true,
+      );
     }
   }
 

@@ -192,6 +192,13 @@ export interface SessionProvenance {
   originNode?: string;
   /** Session id this one was resumed/forked from. */
   resumedFrom?: string;
+  /** Source session id when created via `--fork`. */
+  forkedFrom?: string;
+  /**
+   * True when this session was forked and Objective/goal state was
+   * intentionally not inherited (side-fork isolation).
+   */
+  goalsClearedOnFork?: boolean;
   /** ISO timestamp of the last checkpoint. */
   checkpointAt?: string;
 }

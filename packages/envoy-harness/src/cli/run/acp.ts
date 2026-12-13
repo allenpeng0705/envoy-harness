@@ -27,6 +27,7 @@ import {
   type ModelAdapter,
   loadConfigStack,
   mergeDecisionConfig,
+  resolveAgentRuntimeConfig,
   systemPromptOptionsFromConfig,
   type ProtocolSessionBackend,
   VERSION,
@@ -367,6 +368,27 @@ async function resolveAcpBackend(
             userQuestions,
           }) => {
             const sessionCwd = cwd ?? defaultCwd;
+            // Resume/fork: saved permissionMode wins unless `--sandbox` was
+            // explicit (Codex ResumePermissions). Launch defaults must not
+            // widen a read-only session or narrow danger-full-access.
+            const sessionMode =
+              parsed.sandbox !== undefined
+                ? parsed.sandbox
+                : (session?.metadata.permissionMode ?? runtime.permissionMode);
+            // Rematerialize for sessionCwd: backend (auto), preset domain
+            // roots, config writableRoots/network — not a stale launch-cwd
+            // policyFromMode fragment.
+            const sessionRuntime = resolveAgentRuntimeConfig(
+              sessionCwd,
+              { ...configLayer, permissionMode: sessionMode },
+              { askForApproval: runtime.askForApproval },
+            );
+            const sessionSandboxPolicy = sessionRuntime.sandboxPolicy;
+            if (session !== undefined) {
+              // Keep metadata aligned with the effective resume policy
+              // (explicit `--sandbox` override or saved mode).
+              session.metadata.permissionMode = sessionMode;
+            }
             const hooks = new HookRegistry();
             const parentRef: { agent?: Agent } = {};
             const agentOptions: ConstructorParameters<typeof Agent>[0] = {
@@ -377,14 +399,15 @@ async function resolveAcpBackend(
                 session ??
                 new InMemorySession(sessionId, {
                   cwd: sessionCwd,
-                  permissionMode: runtime.permissionMode,
+                  permissionMode: sessionMode,
                   startedAt: new Date().toISOString(),
                 }),
               cwd: sessionCwd,
               askHandler,
               systemPrompt,
               approval: runtime.askForApproval,
-              sandboxPolicy: runtime.sandboxPolicy,
+              sandboxPolicy: sessionSandboxPolicy,
+              protectCredentialFiles: true,
               enableToolSearch: true,
               ...(runtime.autoRun !== undefined
                 ? { autoRun: runtime.autoRun }
@@ -443,13 +466,12 @@ async function resolveAcpBackend(
                     meshSubmitter: buildCliLocalMeshSubmitter({
                       model,
                       cwd: sessionCwd,
-                      permissionMode: runtime.permissionMode,
+                      permissionMode: sessionMode,
                       getPermissionMode: () =>
-                        parentRef.agent?.getPermissionMode() ??
-                        runtime.permissionMode,
+                        parentRef.agent?.getPermissionMode() ?? sessionMode,
                       getSandboxPolicy: () =>
                         parentRef.agent?.sandboxPolicy ??
-                        runtime.sandboxPolicy,
+                        sessionSandboxPolicy,
                       parentSessionId: sessionId,
                     }),
                     settlementFollowup: true,

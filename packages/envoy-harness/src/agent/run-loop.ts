@@ -84,6 +84,7 @@ import { abortReasonText } from "./brake.js";
 import { compactMessagesBudget } from "./compact.js";
 import { summarizeDroppedMessages } from "../protocol/session-ops.js";
 import { applySoftGoalPhysiology } from "../goal/loop-hooks.js";
+import { repairDanglingToolCalls } from "../session/repair.js";
 
 /**
  * Shared abort exit: classify brake + optional transcript note.
@@ -162,7 +163,10 @@ const LAST_PHASE_HINT =
 async function maybeAutoCompact(agent: Agent): Promise<void> {
   const threshold = agent.autoCompactThresholdTokens;
   if (threshold <= 0) return;
-  const beforeTokens = totalTokens(agent.session.messages);
+  const pressure = agent.measureTokenPressure({ elevatedAt: threshold });
+  if (pressure.level === "ok") return;
+  const beforeTokens = pressure.estimatedTokens;
+  // Prefer pressure.estimatedTokens so chrome and compact agree.
   if (beforeTokens <= threshold) return;
 
   const keepTokens = Math.min(agent.autoCompactKeepTokens, threshold);
@@ -966,6 +970,7 @@ async function runAgentTurn(
           iterations,
         );
       }
+      agent.maybeQueueGoalRound();
       return agent.makeResult(
         response.content,
         normalizeStopReason(response.stopReason),
@@ -987,6 +992,11 @@ async function runAgentTurn(
     // Hard brake: sub-agent cost (or host cancel) may abort during tools.
     // Exit before another model call — do not wait for the next loop poll.
     if (agent.abortController.signal.aborted) {
+      // Close any remaining dangling tool_calls (serial mid-execute gaps).
+      const repaired = repairDanglingToolCalls(agent.session.messages);
+      if (repaired.repaired > 0) {
+        agent.session.replaceMessages(repaired.messages);
+      }
       return abortedResult(
         agent,
         iterations,

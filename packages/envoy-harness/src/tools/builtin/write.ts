@@ -39,6 +39,10 @@ import * as path from "node:path";
 import { z } from "zod";
 
 import { policyFromMode } from "../../permissions/policy.js";
+import {
+  credentialPathDenyMessage,
+  isCredentialPathDenied,
+} from "../../sandbox/credential-deny.js";
 import type { Tool } from "../types.js";
 
 /**
@@ -72,6 +76,15 @@ export const writeTool: Tool<
     const resolved = path.isAbsolute(filePath)
       ? filePath
       : path.resolve(ctx.cwd, filePath);
+    if (
+      ctx.protectCredentialFiles === true &&
+      isCredentialPathDenied(resolved)
+    ) {
+      return {
+        content: credentialPathDenyMessage(resolved),
+        isError: true,
+      };
+    }
     const policy = ctx.sandboxPolicy ?? policyFromMode("read-only", ctx.cwd);
 
     // Permission check: read-only rejects writes.

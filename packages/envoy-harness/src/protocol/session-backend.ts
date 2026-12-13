@@ -292,6 +292,15 @@ export interface ProtocolSessionBackend {
     }) => void;
   }): Promise<ProtocolPromptResult>;
   cancel(sessionId: string): void;
+  /**
+   * Mid-turn steer that does **not** cancel pending ask_user / permission
+   * waits (Codex `preserveOnSteer`). Prefer this over cancel+reprompt when
+   * the host delivers a follow-up while a verification prompt is open.
+   */
+  steer?(params: {
+    sessionId: string;
+    content: string | ReadonlyArray<import("../tools/types.js").ContentBlock>;
+  }): { queued: boolean };
   listTools?(): ProtocolToolInfo[];
   getConfig?(): Record<string, unknown>;
   /**
@@ -832,6 +841,13 @@ export function createFakeSessionBackend(options?: {
     cancel(sessionId) {
       cancelled.push(sessionId);
       aborts.get(sessionId)?.abort();
+    },
+    steer(params) {
+      if (!sessions.has(params.sessionId)) {
+        throw new Error(`unknown session: ${params.sessionId}`);
+      }
+      // Fake backend: record as queued without touching asks.
+      return { queued: true };
     },
     async setPolicy(params) {
       const p = policies.get(params.sessionId);

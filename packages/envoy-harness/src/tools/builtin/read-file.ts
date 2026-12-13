@@ -28,6 +28,10 @@ import * as path from "node:path";
 import { z } from "zod";
 
 import type { Tool } from "../types.js";
+import {
+  credentialPathDenyMessage,
+  isCredentialPathDenied,
+} from "../../sandbox/credential-deny.js";
 import { decodeUtf8Within } from "../../util/retention.js";
 
 /**
@@ -63,6 +67,15 @@ export const readFileTool: Tool<
     const resolved = path.isAbsolute(filePath)
       ? filePath
       : path.resolve(ctx.cwd, filePath);
+    if (
+      ctx.protectCredentialFiles === true &&
+      isCredentialPathDenied(resolved)
+    ) {
+      return {
+        content: credentialPathDenyMessage(resolved),
+        isError: true,
+      };
+    }
     const cap = maxBytes ?? 1024 * 1024; // 1 MB default
     if (ctx.execWorld !== undefined) {
       try {

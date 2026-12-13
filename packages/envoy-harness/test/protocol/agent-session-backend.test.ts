@@ -24,19 +24,23 @@ import {
 } from "../fixtures/fake-model.js";
 
 describe("createAgentSessionBackend", () => {
-  it("cancel calls agent.abort (not only a local AbortController)", async () => {
+  it("cancel calls agent.cancelTurn (not dispose via abort)", async () => {
+    let cancelTurnCalls = 0;
     let abortCalls = 0;
     const backend = createAgentSessionBackend({
       createAgent: () => {
         const mock = {
+          cancelTurn() {
+            cancelTurnCalls += 1;
+          },
           abort() {
             abortCalls += 1;
           },
           async run(_prompt: string) {
             await new Promise<void>((resolve) => {
-              // Stay in-flight until cancel aborts via agent.abort().
+              // Stay in-flight until cancel fires cancelTurn.
               const tick = setInterval(() => {
-                if (abortCalls > 0) {
+                if (cancelTurnCalls > 0) {
                   clearInterval(tick);
                   resolve();
                 }
@@ -65,7 +69,8 @@ describe("createAgentSessionBackend", () => {
     await new Promise((r) => setTimeout(r, 15));
     backend.cancel(sessionId);
     const result = await promptPromise;
-    expect(abortCalls).toBeGreaterThanOrEqual(1);
+    expect(cancelTurnCalls).toBeGreaterThanOrEqual(1);
+    expect(abortCalls).toBe(0);
     expect(result.stopReason).toBe("aborted");
   });
   it("createSession persists to the sessionStore when one is configured", async () => {
@@ -446,13 +451,16 @@ describe("createAgentSessionBackend", () => {
   });
 
   it("cancel unblocks an in-flight requestPermission wait", async () => {
-    let abortCalls = 0;
+    let cancelTurnCalls = 0;
     let permissionStarted = false;
     const backend = createAgentSessionBackend({
       createAgent: ({ askHandler }) => {
         const mock = {
+          cancelTurn() {
+            cancelTurnCalls += 1;
+          },
           abort() {
-            abortCalls += 1;
+            /* dispose path — cancel must not use this */
           },
           getMessageCount() {
             return 0;
@@ -498,7 +506,7 @@ describe("createAgentSessionBackend", () => {
     expect(permissionStarted).toBe(true);
     backend.cancel(sessionId);
     const result = await promptPromise;
-    expect(abortCalls).toBeGreaterThanOrEqual(1);
+    expect(cancelTurnCalls).toBeGreaterThanOrEqual(1);
     expect(result.messages.some((m) => m.text === "denied")).toBe(true);
   });
 
@@ -568,6 +576,7 @@ describe("createAgentSessionBackend", () => {
     const backend = createAgentSessionBackend({
       createAgent: ({ userQuestions }) => {
         const mock = {
+          cancelTurn() {},
           abort() {},
           getMessageCount() {
             return 0;

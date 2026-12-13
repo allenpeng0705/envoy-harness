@@ -98,6 +98,13 @@ import { createScheduleStore } from "./schedule/store.js";
 import { makeScheduleTools } from "./schedule/tools.js";
 import { createGoalStore } from "./goal/store.js";
 import { makeGoalTools } from "./goal/tools.js";
+import {
+  armGoalRounds,
+  createGoalRoundDriverState,
+  decideGoalRound,
+  disarmGoalRounds,
+} from "./goal/round-driver.js";
+import { measureTokenPressure } from "./context/token-pressure.js";
 import { makePresentTool } from "./deliverables/present.js";
 import { makeMcpResourceTools } from "./mcp/resources.js";
 import type { FanOutRegistry } from "./subagent/fan-out.js";
@@ -550,6 +557,11 @@ export interface AgentOptions {
    */
   sandboxExecutor?: import("./sandbox/types.js").SandboxExecutor;
   /**
+   * Opt-in pathname deny for credential/secret files under writable
+   * roots (Codex `protect_credential_files`). Default `false`.
+   */
+  protectCredentialFiles?: boolean;
+  /**
    * R4.14b — optional exec-world (think local / tools on peer).
    * When set, `read_file` / `write` / `bash` use this instead of
    * the process filesystem/shell.
@@ -747,6 +759,10 @@ export class Agent {
    */
   sandboxExecutor: SandboxExecutor | undefined;
   /**
+   * @internal Opt-in credential-path denials under writable roots.
+   */
+  protectCredentialFiles: boolean;
+  /**
    * @internal R4.14b: optional peer-targeted exec-world.
    */
   execWorld: import("./exec-world/types.js").ExecWorld | undefined;
@@ -860,6 +876,10 @@ export class Agent {
    * `cost_ceiling_usd` pre-admitted but not yet rolled into the tracker).
    */
   #reservedSubagentUsd = 0;
+  /**
+   * @internal Goal round-driver state (disarmed on resume/fork until armed).
+   */
+  #goalRoundState = createGoalRoundDriverState();
   /** @internal Unsubscribe jobRegistry.onJobDone. */
   #unsubscribeJobDone: (() => void) | undefined;
   /**
@@ -1265,6 +1285,15 @@ export class Agent {
       })) {
         this.tools.register(tool);
       }
+      // Resume/fork: disarm auto goal rounds until human re-arms.
+      const prov = this.session.metadata.provenance;
+      if (
+        prov?.resumedFrom !== undefined ||
+        prov?.forkedFrom !== undefined ||
+        prov?.goalsClearedOnFork === true
+      ) {
+        disarmGoalRounds(this.#goalRoundState);
+      }
     }
     if (options.enablePresent === true) {
       this.tools.register(
@@ -1540,6 +1569,7 @@ export class Agent {
     this.autoRun = options.autoRun;
     this.permissionPresetName = options.permissionPreset;
     this.sandboxExecutor = options.sandboxExecutor;
+    this.protectCredentialFiles = options.protectCredentialFiles === true;
     this.execWorld = options.execWorld;
     // Cost tracker. Prefer the host's model hint when known so
     // pre-call spend admission prices correctly before the first
@@ -1591,6 +1621,7 @@ export class Agent {
       getSandboxExecutor: () =>
         this.sandboxExecutor ??
         resolveSandboxExecutor({ policy: this.sandboxPolicy }),
+      getProtectCredentialFiles: () => this.protectCredentialFiles,
       getAskHandler: () => this.askHandler,
       getApproval: () => this.approval,
       getShellEnv: () =>
@@ -1828,6 +1859,11 @@ export class Agent {
   /**
    * Queue a message for the next step boundary and wake if idle
    * (DeepSeek steer). Mid-turn: flushed before the next model call.
+   *
+   * **preserveOnSteer:** this never cancels pending ask_user /
+   * permission prompts or aborts the turn. Hosts must not call
+   * `abort` / `cancelPendingUserQuestions` when delivering a steer
+   * (Codex `openai/preserveOnSteer` contract).
    */
   steer(content: InboxContent): void {
     this.#enqueueInbox("next-step", content, true);
@@ -1970,7 +2006,51 @@ export class Agent {
       energy: goal.energy,
       detail: goal.title,
     });
+    // Creating/updating goals re-arms round continuation.
+    armGoalRounds(this.#goalRoundState);
     return goal;
+  }
+
+  /** Allow automatic `<goal_round>` steers after resume/fork disarm. */
+  armGoalRounds(): void {
+    armGoalRounds(this.#goalRoundState);
+  }
+
+  /** Stop automatic goal rounds (e.g. after resume until human continues). */
+  disarmGoalRounds(): void {
+    disarmGoalRounds(this.#goalRoundState);
+  }
+
+  /**
+   * Replay token pressure from the current transcript (no model call).
+   * Used by hosts / compaction chrome (DeepSeek token-meter analogue).
+   */
+  measureTokenPressure(opts?: {
+    elevatedAt?: number;
+    criticalAt?: number;
+  }): import("./context/token-pressure.js").TokenPressureSnapshot {
+    return measureTokenPressure({
+      messages: this.session.messages,
+      elevatedAt: opts?.elevatedAt ?? this.autoCompactThresholdTokens,
+      ...(opts?.criticalAt !== undefined
+        ? { criticalAt: opts.criticalAt }
+        : {}),
+    });
+  }
+
+  /**
+   * @internal After a successful end_turn, maybe queue a goal round steer.
+   */
+  maybeQueueGoalRound(): void {
+    if (this.goalStore === undefined) return;
+    const decision = decideGoalRound(this.#goalRoundState, this.goalStore);
+    if (decision.hint !== undefined && decision.blocked === true) {
+      this.inject(decision.hint);
+      return;
+    }
+    if (decision.queue && decision.hint !== undefined) {
+      this.steer(decision.hint);
+    }
   }
 
   /** Wave 3 — deliver a child message onto the mailbox board. */
@@ -2196,8 +2276,13 @@ export class Agent {
         const more = this.pendingSettlementNotices
           .splice(0, this.pendingSettlementNotices.length)
           .join("\n\n");
+        // Starts sync-set of #settlementFollowupRunning before await —
+        // so the idle resolve below stays blocked until that chain ends.
         void this.#runSettlementFollowup(more);
       }
+      // Mirror #wakeFromInbox: clear the settle flag then wake idle waiters
+      // (cancel repair / hosts awaiting whenIdle).
+      this.#resolveIdleWaiters();
     }
   }
 

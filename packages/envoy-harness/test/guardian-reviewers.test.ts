@@ -58,4 +58,37 @@ describe("createModelGuardian", () => {
     expect(r.decision).toBe("block");
     expect(r.reason).toMatch(/exfil/);
   });
+
+  it("strips reasoning from priorReviews / turnContext before the model", async () => {
+    const seen: string[] = [];
+    const model: ModelAdapter = {
+      async complete(req) {
+        for (const m of req.messages) {
+          for (const b of m.content) {
+            if (b.type === "text") seen.push(b.text);
+          }
+        }
+        return {
+          content: [
+            {
+              type: "text",
+              text: '{"decision":"allow","score":0.1,"reason":"ok"}',
+            },
+          ],
+          stopReason: "end_turn",
+        };
+      },
+    };
+    const g = createModelGuardian({
+      model,
+      priorReviews: ["note <think>private</think> public"],
+      turnContext: "ctx <thinking>hidden</thinking> visible",
+    });
+    await g.reviewToolBatch([call("read_file", { path: "a.ts" })]);
+    const blob = seen.join("\n");
+    expect(blob).not.toMatch(/private/);
+    expect(blob).not.toMatch(/hidden/);
+    expect(blob).toMatch(/public/);
+    expect(blob).toMatch(/visible/);
+  });
 });

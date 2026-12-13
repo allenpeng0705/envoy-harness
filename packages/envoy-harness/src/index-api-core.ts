@@ -199,8 +199,12 @@ export {
   EMPTY_REPAIR_REPORT,
   SessionInitGuard,
   UNKNOWN_OUTCOME_NOTICE,
+  buildForkMetadata,
+  mergeResumePermissions,
   nodeDurableFileSystem,
   repairDanglingToolCalls,
+  type ExplicitPermissionOverrides,
+  type ResumePermissionMode,
   resetWriteLeaseProvider,
   setWriteLeaseProvider,
   withSessionInitGuard,
@@ -530,6 +534,7 @@ export {
   NullGuardian,
   createHeuristicGuardian,
   createModelGuardian,
+  stripReasoningForGuardian,
   type GuardianDecision,
   type GuardianReviewResult,
   type GuardianReviewer,
@@ -597,6 +602,28 @@ export {
   type GoalView,
 } from "./goal/view.js";
 export { buildGoalsFragment, GOALS_FRAGMENT_PRIORITY } from "./goal/inject.js";
+export {
+  GOAL_ROUND_MARKER,
+  MAX_SAME_BLOCKER_ROUNDS,
+  armGoalRounds,
+  createGoalRoundDriverState,
+  decideGoalRound,
+  disarmGoalRounds,
+  type GoalRoundDecision,
+  type GoalRoundDriverState,
+} from "./goal/round-driver.js";
+export {
+  measureTokenPressure,
+  type ContextPressureLevel,
+  type MeasureTokenPressureOptions,
+  type TokenPressureSnapshot,
+} from "./context/token-pressure.js";
+export {
+  CREDENTIAL_PATH_DENY,
+  bashCredentialPathDeny,
+  credentialPathDenyMessage,
+  isCredentialPathDenied,
+} from "./sandbox/credential-deny.js";
 export {
   debitSponsor,
   mitosisWarning,

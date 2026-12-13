@@ -53,6 +53,8 @@ export interface ToolCallSurfaceDeps {
   readonly getAbortSignal?: () => AbortSignal;
   readonly getSandboxPolicy: () => SandboxPolicy;
   readonly getSandboxExecutor: () => SandboxExecutor | undefined;
+  /** Opt-in credential-path denials under writable roots. */
+  readonly getProtectCredentialFiles?: () => boolean;
   readonly getApproval: () => AskForApproval;
   readonly getAskHandler: () => AskHandler | undefined;
   readonly getShellEnv?: () => Record<string, string>;
@@ -158,6 +160,9 @@ export function createToolCallSurfaces(
       abortSignal: signal,
       sandboxPolicy: deps.getSandboxPolicy(),
       requestSandboxEscalation,
+      ...(deps.getProtectCredentialFiles?.() === true
+        ? { protectCredentialFiles: true }
+        : {}),
       ...(deps.getShellEnv !== undefined
         ? { shellEnv: deps.getShellEnv() }
         : {}),

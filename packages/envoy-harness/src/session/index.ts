@@ -20,6 +20,12 @@ export { PersistedSession, type PersistedSessionCreateOptions } from "./persiste
 export { SessionStore, type SessionStoreOptions } from "./session-store.js";
 export { resolveSession } from "./resolve.js";
 export {
+  buildForkMetadata,
+  mergeResumePermissions,
+  type ExplicitPermissionOverrides,
+  type PermissionMode as ResumePermissionMode,
+} from "./resume-permissions.js";
+export {
   PERSISTED_SESSION_FORMAT_VERSION,
   SUPPORTED_SESSION_FORMAT_VERSIONS,
   buildCreateHeader,

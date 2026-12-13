@@ -20,7 +20,11 @@ import { traceEventToActivity } from "./activity-format.js";
 import { traceEventToCommittedMessage } from "./message-format.js";
 import { dispatchAcpSlash, rememberAcpTurn } from "./slash-dispatch.js";
 import { summarizeDroppedMessages } from "./session-ops.js";
-import { cancelPendingUserQuestions, type LiveSession } from "./agent-backend-host.js";
+import {
+  cancelLiveTurn,
+  cancelPendingUserQuestions,
+  type LiveSession,
+} from "./agent-backend-host.js";
 import type {
   ProtocolCommittedMessage,
   ProtocolCompactResult,
@@ -154,9 +158,8 @@ export async function runSessionPrompt(
     live.permissionWait?.resolve("deny");
     live.permissionWait = undefined;
     cancelPendingUserQuestions(live);
-    // Agent.run() polls abortController; cancel must abort the Agent,
-    // not only a local controller that nothing observes.
-    live.agent.abort("session cancelled");
+    // Turn-scoped: cancelTurn so the live session can prompt again.
+    cancelLiveTurn(live, "session cancelled");
   };
   params.signal.addEventListener("abort", onAbort, { once: true });
   // Only return / notify messages produced by this turn.

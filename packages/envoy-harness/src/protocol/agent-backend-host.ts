@@ -106,6 +106,35 @@ export function cancelPendingUserQuestions(live: LiveSession): void {
   live.userQuestionWaits.clear();
 }
 
+/**
+ * Mid-turn steer that does **not** cancel pending ask_user / permission
+ * waits (Codex `preserveOnSteer`). Use this instead of aborting the turn
+ * when the host delivers a follow-up while a verification prompt is open.
+ */
+export function steerPreservingAsks(
+  live: LiveSession,
+  content: string | ReadonlyArray<import("../tools/types.js").ContentBlock>,
+): void {
+  live.agent.steer(content);
+}
+
+/**
+ * Cancel the in-flight turn without disposing the agent.
+ * Prefer {@link Agent.cancelTurn}; fall back to `abort` for minimal
+ * protocol test doubles that only stub teardown.
+ */
+export function cancelLiveTurn(live: LiveSession, reason: string): void {
+  const agent = live.agent as {
+    cancelTurn?: (reason?: unknown) => void;
+    abort?: (reason?: unknown) => void;
+  };
+  if (typeof agent.cancelTurn === "function") {
+    agent.cancelTurn(reason);
+    return;
+  }
+  agent.abort?.(reason);
+}
+
 export function abortAsUserQuestionCancel(
   signal: AbortSignal,
 ): Promise<UserQuestionAnswer> {

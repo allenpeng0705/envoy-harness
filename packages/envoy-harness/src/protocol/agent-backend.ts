@@ -62,17 +62,20 @@ import {
 import { matchPermissionPreset } from "../permissions/presets.js";
 import type { Session } from "../session.js";
 import { SessionStore } from "../session/session-store.js";
+import { repairDanglingToolCalls } from "../session/repair.js";
 import { messagesToUiTranscript } from "./transcript-ui.js";
 import type { UserQuestionService } from "../interaction/user-questions.js";
 import {
   DEFAULT_SESSION_ACQUIRE_TIMEOUT_MS,
   acquirePersistedSession,
   applyDecisionGateConfig,
+  cancelLiveTurn,
   cancelPendingUserQuestions,
   createHostAskHandler,
   emptyLiveSession,
   installLivePermissionHook,
   retireLiveSession,
+  steerPreservingAsks,
   syncDecisionGateToLive,
   wireHostUserQuestions,
   type DecisionGateHandle,
@@ -301,12 +304,23 @@ export function createAgentSessionBackend(
         acquireTimeoutMs,
       );
       const sessionId = persisted.id;
+      // Resume policy: persisted cwd wins unless the client passes an
+      // explicit cwd override (Codex ResumePermissions).
       const cwd = await resolveSessionCwd({
         requested: params.cwd,
         persisted: persisted.metadata.cwd,
         fallback: options.defaultCwd,
         registry: options.workspaces,
       });
+      // Stamp resume provenance so Agent disarms auto goal rounds.
+      if (persisted.metadata.provenance === undefined) {
+        persisted.metadata.provenance = { resumedFrom: sessionId };
+      } else if (persisted.metadata.provenance.resumedFrom === undefined) {
+        persisted.metadata.provenance = {
+          ...persisted.metadata.provenance,
+          resumedFrom: sessionId,
+        };
+      }
       const live = emptyLiveSession();
       const askHandler = createHostAskHandler(live, sessionId);
       const userQuestions = wireHostUserQuestions(live, sessionId);
@@ -317,6 +331,8 @@ export function createAgentSessionBackend(
         userQuestions,
         session: persisted,
       });
+      // Resume/reconnect: do not auto-queue goal rounds until human re-arms.
+      live.agent.disarmGoalRounds();
       if (options.initialAutoRun !== undefined) {
         live.autoRun = options.initialAutoRun;
       } else if (live.agent.autoRun !== undefined) {
@@ -378,7 +394,33 @@ export function createAgentSessionBackend(
       live.permissionWait?.resolve("deny");
       live.permissionWait = undefined;
       cancelPendingUserQuestions(live);
-      live.agent.abort("session cancelled");
+      // Turn-scoped cancel — do not dispose (session stays live for prompt).
+      cancelLiveTurn(live, "session cancelled");
+      // Repair only after in-flight tools settle — immediate repair races
+      // appendToolResult and can duplicate tool_result rows. Protocol test
+      // doubles may omit whenIdle / session; skip repair then.
+      const whenIdle = live.agent.whenIdle?.bind(live.agent);
+      const session = live.agent.session;
+      if (whenIdle === undefined || session === undefined) return;
+      void whenIdle()
+        .then(() => {
+          if (sessions.get(sessionId) !== live) return;
+          const repaired = repairDanglingToolCalls(session.messages);
+          if (repaired.repaired > 0) {
+            session.replaceMessages(repaired.messages);
+          }
+        })
+        .catch(() => undefined);
+    },
+
+    steer(params) {
+      const live = sessions.get(params.sessionId);
+      if (live === undefined) {
+        throw new Error(`unknown session: ${params.sessionId}`);
+      }
+      // Mid-turn steer must not cancel pending ask_user / permission waits.
+      steerPreservingAsks(live, params.content);
+      return { queued: true };
     },
 
     async compact(params) {

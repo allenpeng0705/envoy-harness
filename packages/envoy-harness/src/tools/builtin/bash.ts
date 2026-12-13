@@ -51,7 +51,11 @@ import {
 } from "../../jobs/index.js";
 import type { SandboxResult } from "../../sandbox/types.js";
 import { validateShellCommand } from "../../permissions/shell.js";
+import { tokenizeShellCommand } from "../../permissions/bash/tokenize.js";
 import { policyFromMode } from "../../permissions/policy.js";
+import {
+  bashCredentialPathDeny,
+} from "../../sandbox/credential-deny.js";
 import type { SandboxPolicy } from "../../types.js";
 import type {
   Tool,
@@ -171,6 +175,15 @@ async function executeBash(
   const policy: SandboxPolicy = ctx.sandboxPolicy ?? policyFromMode(mode, ctx.cwd);
 
   const inv = resolveShellInvocation(process.platform, command);
+  if (ctx.protectCredentialFiles === true) {
+    const credDeny = bashCredentialPathDeny(
+      tokenizeShellCommand(command),
+      ctx.cwd,
+    );
+    if (credDeny !== undefined) {
+      return { content: `bash blocked: ${credDeny}`, isError: true };
+    }
+  }
   const verdict = await validateShellCommand(inv.kind, {
     command,
     env: ctx.shellEnv ?? envRecord(),

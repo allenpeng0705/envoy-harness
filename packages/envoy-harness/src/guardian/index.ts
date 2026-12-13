@@ -8,5 +8,6 @@ export {
 export { createHeuristicGuardian } from "./heuristic-reviewer.js";
 export {
   createModelGuardian,
+  stripReasoningForGuardian,
   type ModelGuardianOptions,
 } from "./model-reviewer.js";

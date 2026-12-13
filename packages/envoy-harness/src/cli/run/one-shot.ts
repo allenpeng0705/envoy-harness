@@ -253,6 +253,14 @@ export async function runAgent(
   // sessions this is the same cwd we just built; for --resume it
   // restores the directory the session was created in.
   cwd = session.metadata.cwd;
+  // Resume/fork: saved permissionMode wins unless `--sandbox` was explicit
+  // (or `--plan` forced read-only). Launch config defaults must not clobber.
+  const sessionMode =
+    parsed.plan === true
+      ? ("read-only" as const)
+      : parsed.sandbox !== undefined
+        ? parsed.sandbox
+        : (session.metadata.permissionMode ?? effectiveMode ?? "read-only");
 
   if (parsed.permissionPreset !== undefined) {
     configLayer = {
@@ -276,7 +284,7 @@ export async function runAgent(
     cwd,
     configLayer,
     runtimeDefaults: {
-      permissionMode: effectiveMode ?? "read-only",
+      permissionMode: sessionMode,
       ...(approvalForRuntime !== undefined
         ? { askForApproval: approvalForRuntime }
         : {}),
@@ -369,7 +377,7 @@ export async function runAgent(
     cwd,
     plan: parsed.plan === true,
     ...systemPromptOptionsFromConfig(configLayer),
-    permissionMode: effectiveMode ?? "read-only",
+    permissionMode: sessionMode,
     // Parallel sub-agent coaching only when the host will wire meshSubmitter.
     taskGuidance: parsed.noSubagents !== true,
     ...(configLayer.askForApproval !== undefined
@@ -403,6 +411,8 @@ export async function runAgent(
       | "never";
   }
   agentOptions.sandboxPolicy = wired.sandboxPolicy;
+  // CLI hosts opt into credential-path denials under writable roots.
+  agentOptions.protectCredentialFiles = true;
   if (wired.autoRun !== undefined) {
     agentOptions.autoRun = wired.autoRun;
   }

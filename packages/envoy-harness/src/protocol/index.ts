@@ -84,6 +84,13 @@ export {
 } from "./agent-backend.js";
 
 export {
+  cancelLiveTurn,
+  cancelPendingUserQuestions,
+  steerPreservingAsks,
+  type LiveSession,
+} from "./agent-backend-host.js";
+
+export {
   installToolPermissionAskHook,
   type ToolPermissionAskHookOptions,
 } from "./permission-hook.js";
