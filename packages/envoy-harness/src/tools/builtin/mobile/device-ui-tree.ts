@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { Tool } from "../../types.js";
 import { runHostCommand } from "./exec.js";
 import { requireMobileAccess } from "./gate.js";
+import { textToolOutput } from "../../contract.js";
 
 const params = z.object({
   platform: z.enum(["ios", "android"]),
@@ -24,6 +25,7 @@ export const deviceUiTreeTool: Tool<typeof params> = {
     "Best-effort UI / accessibility tree dump. Android: `uiautomator dump`. " +
     "iOS: tries `idb ui describe-all` when installed, else reports how to install idb.",
   parameters: params,
+  output: textToolOutput,
   async execute(args, ctx) {
     const denied = requireMobileAccess(ctx);
     if (denied) return denied;

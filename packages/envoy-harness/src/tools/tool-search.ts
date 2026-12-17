@@ -12,6 +12,7 @@ import {
   type DeferredGrantStore,
 } from "./deferred.js";
 import type { CodeModeGrantStore } from "./code-mode/grants.js";
+import { jsonObjectOutput } from "./contract.js";
 
 export interface MakeToolSearchToolOptions {
   tools: ToolRegistry;
@@ -65,6 +66,7 @@ export function makeToolSearchTool(options: MakeToolSearchToolOptions): Tool {
       "Search deferred tools by keyword and grant the top matches for " +
       "this session so they appear in the catalog / code_mode namespaces.",
     parameters: Params,
+    output: jsonObjectOutput,
     isConcurrencySafe: () => true,
     async execute(args): Promise<ToolResult> {
       const limit = args.limit ?? defaultLimit;

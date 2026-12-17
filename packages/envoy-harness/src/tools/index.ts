@@ -30,6 +30,23 @@ export type {
 } from "./types.js";
 
 export {
+  acceptToolResult,
+  calculatorToolOutput,
+  globToolOutput,
+  grepToolOutput,
+  jsonObjectOutput,
+  jsonTextOutput,
+  lspDiagnosticsOutput,
+  lspHoverOutput,
+  lspLocationsOutput,
+  mcpContentBlocks,
+  multimodalToolOutput,
+  subagentResultOutput,
+  taskToolOutput,
+  textToolOutput,
+} from "./contract.js";
+
+export {
   isMultimodalToolContent,
   multimodalToolContentToText,
   normalizeToolResultContent,

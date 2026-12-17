@@ -15,11 +15,13 @@ import { z } from "zod";
 import { describe, expect, it } from "vitest";
 
 import { DuplicateToolError, ToolRegistry, type Tool } from "../src/index.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 const echoTool: Tool<z.ZodObject<{ message: z.ZodString }>> = {
   name: "echo",
   description: "Echo the message back.",
   parameters: z.object({ message: z.string() }),
+  output: textToolOutput,
   async execute({ message }) {
     return { content: message };
   },
@@ -29,6 +31,7 @@ const sumTool: Tool<z.ZodObject<{ a: z.ZodNumber; b: z.ZodNumber }>> = {
   name: "sum",
   description: "Add two numbers.",
   parameters: z.object({ a: z.number(), b: z.number() }),
+  output: textToolOutput,
   async execute({ a, b }) {
     return { content: a + b };
   },

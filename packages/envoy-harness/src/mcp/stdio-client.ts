@@ -86,6 +86,7 @@ interface McpServerTool {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
 }
 
 /**
@@ -199,6 +200,9 @@ export class StdioMcpClient implements McpClient, McpResourceClient {
       name: t.name,
       description: t.description ?? "",
       inputSchema: jsonSchemaToZod(t.inputSchema ?? {}),
+      ...(t.outputSchema !== undefined
+        ? { outputSchema: jsonSchemaToZod(t.outputSchema) }
+        : {}),
     }));
   }
 
@@ -216,10 +220,14 @@ export class StdioMcpClient implements McpClient, McpResourceClient {
       })) as {
         content?: McpCallToolResult["content"];
         isError?: boolean;
+        structuredContent?: unknown;
       };
       return {
         content: result?.content ?? [],
         ...(result?.isError !== undefined ? { isError: result.isError } : {}),
+        ...(result?.structuredContent !== undefined
+          ? { structuredContent: result.structuredContent }
+          : {}),
       };
     } finally {
       this.progressListener = undefined;

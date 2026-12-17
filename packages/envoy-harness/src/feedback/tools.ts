@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Tool, ToolResult } from "../tools/types.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type { FeedbackStore } from "./record.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 /** Build `feedback_record` bound to a store. */
 export function makeFeedbackTools(store: FeedbackStore): Tool[] {
@@ -21,6 +22,7 @@ export function makeFeedbackTools(store: FeedbackStore): Tool[] {
       note: z.string().optional(),
       score: z.number().min(-1).max(1).optional(),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       try {
         const event = await store.record({

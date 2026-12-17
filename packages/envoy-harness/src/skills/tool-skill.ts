@@ -22,6 +22,7 @@ import type { Tool, ToolResult } from "../tools/types.js";
 import { renderSkillCatalog } from "./catalog.js";
 import { renderSkillContent } from "./render.js";
 import type { SkillRegistry } from "./registry.js";
+import { textToolOutput } from "../tools/contract.js";
 
 /** Build the `skill` tool bound to a registry. */
 export function makeSkillTool(registry: SkillRegistry): Tool {
@@ -38,6 +39,7 @@ export function makeSkillTool(registry: SkillRegistry): Tool {
         .min(1)
         .describe("Skill name (kebab-case). Use `skill_list` to discover."),
     }),
+    output: textToolOutput,
     async execute(args, ctx): Promise<ToolResult<string>> {
       const def = await registry.get(args.name, {
         cwd: ctx.cwd,
@@ -67,6 +69,7 @@ export function makeSkillListTool(registry: SkillRegistry): Tool {
       "Use this to discover which skills exist; then call `skill` with " +
       "the chosen name to load its body.",
     parameters: z.object({}),
+    output: textToolOutput,
     async execute(_args, ctx): Promise<ToolResult<string>> {
       const summaries = await registry.list({
         cwd: ctx.cwd,

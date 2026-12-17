@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Tool, ToolResult } from "../../types.js";
 import { requireBrowserAccess } from "./gate.js";
 import { browserSessionKey, getBrowserSessionManager } from "./session.js";
+import { textToolOutput } from "../../contract.js";
 
 const params = z.object({
   selector: z
@@ -26,6 +27,7 @@ export const browserClickTool: Tool<typeof params> = {
   description:
     "Click an element by selector or by ref from the latest browser_snapshot.",
   parameters: params,
+  output: textToolOutput,
   async execute(args, ctx): Promise<ToolResult<string>> {
     const denied = requireBrowserAccess(ctx);
     if (denied) return denied;

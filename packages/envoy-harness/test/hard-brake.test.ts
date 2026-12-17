@@ -21,6 +21,7 @@ import { classifyBrake } from "../src/agent/brake.js";
 import { withSigintAbort } from "../src/cli/run/wire-sigint-abort.js";
 import { FakeModel } from "./fixtures/fake-model.js";
 import type { MeshSubmitter, SubagentResult } from "../src/subagent/types.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 function session() {
   return new InMemorySession(newSessionId(), {
@@ -252,6 +253,7 @@ describe("cancelTurn does not dispose the agent", () => {
       name: "slow",
       description: "slow",
       parameters: z.object({}),
+      output: textToolOutput,
       async execute(_args, ctx) {
         await new Promise<void>((resolve, reject) => {
           const t = setTimeout(resolve, 5000);

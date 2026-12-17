@@ -185,7 +185,8 @@ export interface ToolContext {
  * A tool the agent can invoke. The model sees `name` and
  * `description` (in the system prompt's tool list) and the JSON
  * Schema derived from `parameters`. The agent validates `args`
- * against `parameters` before calling `execute`.
+ * against `parameters` before calling `execute`, and validates
+ * a successful result's `content` against `output` afterwards.
  *
  * **Generics:** `TParams` is a zod schema. The agent infers the
  * args type via `z.infer<TParams>`, so `execute` is typed without
@@ -197,6 +198,7 @@ export interface ToolContext {
  *   name: 'read_file',
  *   description: 'Read a file.',
  *   parameters: z.object({ path: z.string() }),
+ *   output: z.string(),
  *   async execute({ path }, ctx) {
  *     return { content: await fs.readFile(path, 'utf8') };
  *   },
@@ -210,6 +212,12 @@ export interface Tool<TParams extends z.ZodTypeAny = z.ZodTypeAny> {
   description: string;
   /** Zod schema for the tool's arguments. */
   parameters: TParams;
+  /**
+   * Zod schema for a successful result's `content`.
+   * The executor checks this after `execute`. Error results
+   * are not matched against it.
+   */
+  output: z.ZodTypeAny;
   /**
    * Run the tool. Args are pre-validated by the registry; the
    * tool may still throw on I/O errors. The registry catches

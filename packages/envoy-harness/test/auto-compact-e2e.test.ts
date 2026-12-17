@@ -15,6 +15,7 @@ import {
 import { FakeModel, textResponse, toolCall } from "./fixtures/fake-model.js";
 import { z } from "zod";
 import { SUMMARIZE_SYSTEM } from "../src/protocol/session-ops.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 describe("e2e: auto-compact on token threshold", () => {
   it("emits context_compact and continues the run", async () => {
@@ -23,6 +24,7 @@ describe("e2e: auto-compact on token threshold", () => {
       name: "dump",
       description: "return a large string",
       parameters: z.object({}),
+      output: textToolOutput,
       async execute() {
         return { content: bulky };
       },
@@ -77,6 +79,7 @@ describe("e2e: auto-compact on token threshold", () => {
       name: "dump",
       description: "return a large string",
       parameters: z.object({}),
+      output: textToolOutput,
       async execute() {
         return { content: bulky };
       },

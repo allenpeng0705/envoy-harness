@@ -10,6 +10,7 @@ import {
   browserSessionKey,
   getBrowserSessionManager,
 } from "./session.js";
+import { textToolOutput } from "../../contract.js";
 
 const params = z.object({
   url: z.string().min(1).describe("Absolute URL to open"),
@@ -34,6 +35,7 @@ export const browserNavigateTool: Tool<typeof params> = {
     "Open or navigate the shared browser page to a URL (Playwright Chromium). " +
     "Headless by default; set headed=true when a display is available.",
   parameters: params,
+  output: textToolOutput,
   async execute(args, ctx): Promise<ToolResult<string>> {
     const denied = requireBrowserAccess(ctx);
     if (denied) return denied;

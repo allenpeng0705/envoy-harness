@@ -12,6 +12,7 @@ import { z } from "zod";
 
 import type { SpillStore } from "../../spill/store.js";
 import type { Tool } from "../types.js";
+import { globToolOutput, grepToolOutput, textToolOutput } from "../contract.js";
 
 export interface MakeGlobGrepToolsOptions {
   spill?: SpillStore;
@@ -72,6 +73,7 @@ export function makeGlobTool(options: MakeGlobGrepToolsOptions = {}): Tool {
         .optional()
         .describe("Subdirectory to search (relative to cwd)."),
     }),
+    output: globToolOutput,
     isConcurrencySafe: () => true,
     timeoutMs: 60_000,
     async execute(args, ctx) {
@@ -131,6 +133,7 @@ export function makeGrepTool(options: MakeGlobGrepToolsOptions = {}): Tool {
         .describe("Optional file-path glob filter, e.g. **/*.ts"),
       caseInsensitive: z.boolean().optional(),
     }),
+    output: grepToolOutput,
     isConcurrencySafe: () => true,
     timeoutMs: 60_000,
     async execute(args, ctx) {
@@ -216,6 +219,7 @@ export function makeSpillReadTool(spill: SpillStore): Tool {
     parameters: z.object({
       path: z.string().min(1).describe("Spill file path or locator string."),
     }),
+    output: textToolOutput,
     isConcurrencySafe: () => true,
     async execute(args) {
       try {

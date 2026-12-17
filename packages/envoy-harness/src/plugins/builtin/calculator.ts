@@ -45,6 +45,7 @@ import { z } from "zod";
 
 import type { Tool } from "../../tools/types.js";
 import type { CapabilityModule, Disposable } from "../types.js";
+import { calculatorToolOutput } from "../../tools/contract.js";
 
 /** The calculator plugin's typed config. The
  *  `| undefined` is intentional: the zod schema's
@@ -307,6 +308,7 @@ export function makeCalculatorTool(precision: number): Tool<typeof CalculatorPar
     name: "calculator",
     description: CALCULATOR_DESCRIPTION,
     parameters: CalculatorParams,
+    output: calculatorToolOutput,
     async execute(args, _context) {
       void _context;
       const value = evaluateExpression(args.expression);

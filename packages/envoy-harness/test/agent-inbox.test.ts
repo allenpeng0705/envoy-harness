@@ -15,6 +15,7 @@ import {
   type ModelAdapter,
   type ModelResponse,
 } from "../src/index.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 function text(t: string): ModelResponse["content"][number] {
   return { type: "text", text: t };
@@ -107,6 +108,7 @@ describe("Agent inbox: followup / steer / inject", () => {
       name: "ping",
       description: "ping",
       parameters: z.object({}),
+      output: textToolOutput,
       async execute() {
         agent.steer("steer mid-turn");
         return { content: "pong" };
@@ -249,6 +251,7 @@ describe("work_budget", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         executed += 1;
         return { content: String((args as { text: string }).text) };

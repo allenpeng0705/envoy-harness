@@ -33,6 +33,7 @@ import {
   type ModelResponse,
   type Tool,
 } from "../src/index.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -44,6 +45,7 @@ function recordingBash(calls: Array<{ command: string }>): Tool {
     name: "bash",
     description: "Run a bash command (records all calls).",
     parameters: z.object({ command: z.string() }),
+    output: textToolOutput,
     async execute({ command }, _ctx) {
       calls.push({ command });
       return { content: `executed: ${command}` };

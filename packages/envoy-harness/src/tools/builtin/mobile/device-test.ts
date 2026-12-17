@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { Tool } from "../../types.js";
 import { runHostCommand } from "./exec.js";
 import { requireMobileAccess } from "./gate.js";
+import { textToolOutput } from "../../contract.js";
 
 async function exists(p: string): Promise<boolean> {
   try {
@@ -50,6 +51,7 @@ export const deviceTestTool: Tool<typeof params> = {
     "Run mobile tests: xcodebuild test, flutter test, gradle connectedAndroidTest, " +
     "Maestro, or Detox when present. Prefer background jobs for very long suites.",
   parameters: params,
+  output: textToolOutput,
   async execute(args, ctx) {
     const denied = requireMobileAccess(ctx);
     if (denied) return denied;

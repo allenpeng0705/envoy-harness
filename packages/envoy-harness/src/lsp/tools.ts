@@ -34,6 +34,7 @@ import * as path from "node:path";
 
 import type { LspManager } from "./types.js";
 import type { Tool } from "../tools/types.js";
+import { lspDiagnosticsOutput, lspHoverOutput, lspLocationsOutput } from "../tools/contract.js";
 
 /** Parameters shared by all 3 "position-based" tools. */
 const positionParams = z.object({
@@ -74,6 +75,7 @@ export function makeLspTools(manager: LspManager): Tool[] {
         "(0-indexed). Useful for 'go to definition' and for " +
         "understanding where a symbol is declared.",
       parameters: positionParams,
+      output: lspLocationsOutput,
       async execute({ file, line, column }, _ctx) {
         const client = manager.forFile(file);
         if (!client) {
@@ -101,6 +103,7 @@ export function makeLspTools(manager: LspManager): Tool[] {
         "file:line:column locations (0-indexed). Useful for " +
         "'find usages' before refactoring.",
       parameters: positionParams,
+      output: lspLocationsOutput,
       async execute({ file, line, column }, _ctx) {
         const client = manager.forFile(file);
         if (!client) {
@@ -128,6 +131,7 @@ export function makeLspTools(manager: LspManager): Tool[] {
         "as a string (markdown or plain text). Useful for " +
         "understanding what a symbol is without leaving the file.",
       parameters: positionParams,
+      output: lspHoverOutput,
       async execute({ file, line, column }, _ctx) {
         const client = manager.forFile(file);
         if (!client) {
@@ -158,6 +162,7 @@ export function makeLspTools(manager: LspManager): Tool[] {
         "server and waits for its diagnostics. Useful for catching " +
         "type errors and lint issues before reading the full file.",
       parameters: fileParams,
+      output: lspDiagnosticsOutput,
       async execute({ file }, ctx) {
         const client = manager.forFile(file);
         if (!client) {

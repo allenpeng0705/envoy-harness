@@ -17,6 +17,7 @@ import {
   type ModelAdapter,
   type ToolContext,
 } from "../src/index.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 function makeCtx(): ToolContext {
   return {
@@ -37,6 +38,7 @@ describe("code_mode + tool_search", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         return { content: String((args as { text: string }).text) };
       },
@@ -66,6 +68,7 @@ describe("code_mode + tool_search", () => {
           name: "secret_tool",
           description: "secret",
           parameters: z.object({}),
+          output: textToolOutput,
           async execute() {
             return { content: "nope" };
           },
@@ -90,6 +93,7 @@ describe("code_mode + tool_search", () => {
           name: "web_fetch_x",
           description: "fetch a URL from the web",
           parameters: z.object({ url: z.string() }),
+          output: textToolOutput,
           async execute() {
             return { content: "ok" };
           },
@@ -114,6 +118,7 @@ describe("code_mode + tool_search", () => {
           name: "hidden_fs",
           description: "filesystem search helper",
           parameters: z.object({}),
+          output: textToolOutput,
           async execute() {
             return { content: "x" };
           },

@@ -22,6 +22,7 @@ import {
   isPathInside,
   type SessionIndexEntry,
 } from "./indexer.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 export interface SessionQueryRequest {
   pattern?: string;
@@ -187,6 +188,7 @@ export function makeSessionQueryTool(service: SessionQueryService): Tool {
         .optional()
         .describe("Force re-scan the session directory before searching"),
     }),
+    output: jsonObjectOutput,
     async execute(args): Promise<ToolResult> {
       try {
         if (args.reindex === true) {

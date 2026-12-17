@@ -65,6 +65,7 @@ import type {
 } from "../types.js";
 import type { SpillStore } from "../../spill/store.js";
 import { retainHeadBytes } from "../../util/retention.js";
+import { textToolOutput } from "../contract.js";
 
 /** Default timeout for a bash command, in milliseconds. */
 const DEFAULT_BASH_TIMEOUT_MS = 30_000;
@@ -135,6 +136,7 @@ export function makeBashTool(options: MakeBashToolOptions = {}): Tool<
         ? " Oversized output may be spilled to disk; use spill_read or read_file."
         : ""),
     parameters: bashParameters,
+    output: textToolOutput,
     async execute(args, ctx): Promise<ToolResult> {
       const result = await executeBash(args, ctx, jobs);
       if (spill === undefined) return result;

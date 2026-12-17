@@ -43,6 +43,7 @@ import type {
   UserQuestionProvider,
   UserQuestionService,
 } from "../src/interaction/user-questions.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 /** Minimal registered `bash` tool so permission asks target a KNOWN tool
  *  (the executor no longer asks for unknown tools — a host-noise fix). */
@@ -50,6 +51,7 @@ const bashTool: Tool = {
   name: "bash",
   description: "test bash",
   parameters: z.object({ command: z.string() }),
+  output: textToolOutput,
   async execute({ command }) {
     return { content: `ran: ${command}` };
   },
@@ -227,6 +229,7 @@ describe("Agent + userQuestions — AskForApproval shim", () => {
       name: "bash",
       description: "test",
       parameters: z.object({ command: z.string() }),
+      output: textToolOutput,
       async execute({ command }) {
         bashCalls.push(command);
         return { content: `ran: ${command}` };
@@ -302,6 +305,7 @@ describe("Agent + userQuestions — AskForApproval shim", () => {
       name: "bash",
       description: "test",
       parameters: z.object({ command: z.string() }),
+      output: textToolOutput,
       async execute({ command }) {
         bashCalls.push(command);
         return { content: `ran: ${command}` };
@@ -450,6 +454,7 @@ describe("Agent + userQuestions — setUserQuestions (live wire)", () => {
       name: "bash",
       description: "test",
       parameters: z.object({ command: z.string() }),
+      output: textToolOutput,
       async execute({ command }) {
         return { content: `ran: ${command}` };
       },

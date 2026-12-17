@@ -30,6 +30,7 @@ import {
   estimateSubagentChildren,
 } from "../src/agent/tool-executor.js";
 import { z } from "zod";
+import { textToolOutput } from "../src/tools/contract.js";
 
 /** A minimal but complete session (the executor reads collaboration mode). */
 function makeSession(): InMemorySession {
@@ -46,6 +47,7 @@ function slowEchoTool(delays: Map<string, number>): Tool {
     name: "task",
     description: "fake task tool",
     parameters: z.object({ objective: z.string() }),
+    output: textToolOutput,
     isConcurrencySafe: () => true,
     execute: async (args) => {
       const { objective } = args as { objective: string };
@@ -183,6 +185,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "task",
       description: "concurrency probe",
       parameters: z.object({ objective: z.string() }),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async (args) => {
         const { objective } = args as { objective: string };
@@ -221,6 +224,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "task",
       description: "counts executions",
       parameters: z.object({ objective: z.string() }),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async () => {
         executed += 1;
@@ -251,6 +255,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "task",
       description: "task",
       parameters: z.object({}).passthrough(),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async () => {
         taskRuns += 1;
@@ -333,6 +338,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "task",
       description: "task",
       parameters: z.object({}).passthrough(),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async () => {
         taskRuns += 1;
@@ -343,6 +349,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "workflow",
       description: "workflow",
       parameters: z.object({}).passthrough(),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async () => {
         workflowRuns += 1;
@@ -417,6 +424,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "bash",
       description: "probe",
       parameters: z.object({ command: z.string() }),
+      output: textToolOutput,
       execute: async (args) => {
         order.push((args as { command: string }).command);
         return { content: "ok" };
@@ -468,6 +476,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "task",
       description: "safe",
       parameters: z.object({ objective: z.string() }),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async () => {
         started.push("task");
@@ -481,6 +490,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "read_file",
       description: "safe read",
       parameters: z.object({ path: z.string() }),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async () => {
         started.push("read_file");
@@ -545,6 +555,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "bash",
       description: "exclusive",
       parameters: z.object({ command: z.string() }),
+      output: textToolOutput,
       execute: async () => {
         order.push("bash-start");
         await new Promise((r) => setTimeout(r, 20));
@@ -556,6 +567,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "task",
       description: "safe",
       parameters: z.object({ objective: z.string() }),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async () => {
         order.push("task-start");
@@ -615,6 +627,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "safe_a",
       description: "safe",
       parameters: z.object({}),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async () => {
         order.push("safe_a-start");
@@ -627,6 +640,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "unsafe",
       description: "no flag",
       parameters: z.object({}),
+      output: textToolOutput,
       execute: async () => {
         order.push("unsafe-start");
         await new Promise((r) => setTimeout(r, 10));
@@ -638,6 +652,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "safe_b",
       description: "safe",
       parameters: z.object({}),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async () => {
         order.push("safe_b-start");
@@ -696,6 +711,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "task",
       description: "task",
       parameters: z.object({ objective: z.string() }),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async () => {
         taskRuns += 1;
@@ -706,6 +722,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "read_file",
       description: "read",
       parameters: z.object({ path: z.string() }),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async () => {
         readRuns += 1;
@@ -810,6 +827,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "task",
       description: "safe",
       parameters: z.object({ objective: z.string() }),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       execute: async (args) => {
         const id = (args as { objective: string }).objective;
@@ -823,6 +841,7 @@ describe("parallel tool fan-out commits in model order", () => {
       name: "bash",
       description: "exclusive",
       parameters: z.object({ command: z.string() }),
+      output: textToolOutput,
       execute: async () => {
         order.push("bash-start");
         await new Promise((r) => setTimeout(r, 10));

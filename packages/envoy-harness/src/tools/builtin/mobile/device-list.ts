@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Tool } from "../../types.js";
 import { runHostCommand } from "./exec.js";
 import { requireMobileAccess } from "./gate.js";
+import { textToolOutput } from "../../contract.js";
 
 const params = z.object({
   platform: z
@@ -23,6 +24,7 @@ export const deviceListTool: Tool<typeof params> = {
     "List available mobile devices: iOS simulators (xcrun simctl) and " +
     "Android devices/emulators (adb). Requires mobile permission preset.",
   parameters: params,
+  output: textToolOutput,
   async execute(args, ctx) {
     const denied = requireMobileAccess(ctx);
     if (denied) return denied;

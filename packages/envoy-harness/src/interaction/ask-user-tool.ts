@@ -56,6 +56,7 @@ import type {
   UserQuestionRequest,
   UserQuestionService,
 } from "./user-questions.js";
+import { textToolOutput } from "../tools/contract.js";
 
 /** Constructor options for `makeAskUserTool`. */
 export interface MakeAskUserToolOptions {
@@ -182,6 +183,7 @@ export function makeAskUserTool(
       "The result includes either the human's answer or a " +
       "cancellation reason — read the message and act accordingly.",
     parameters: AskUserInputSchema,
+    output: textToolOutput,
     async execute(args, ctx) {
       const mode = args.mode ?? "blocking";
       const req: UserQuestionRequest = {

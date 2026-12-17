@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Tool, ToolResult } from "../../types.js";
 import { requireBrowserAccess } from "./gate.js";
 import { browserSessionKey, getBrowserSessionManager } from "./session.js";
+import { textToolOutput } from "../../contract.js";
 
 const params = z.object({
   text: z.string().describe("Text to type"),
@@ -25,6 +26,7 @@ export const browserTypeTool: Tool<typeof params> = {
   description:
     "Type into a field by selector or browser_snapshot ref. Use clear=true to replace.",
   parameters: params,
+  output: textToolOutput,
   async execute(args, ctx): Promise<ToolResult<string>> {
     const denied = requireBrowserAccess(ctx);
     if (denied) return denied;

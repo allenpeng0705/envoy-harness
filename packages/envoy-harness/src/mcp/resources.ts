@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import type { Tool, ToolResult } from "../tools/types.js";
 import type { McpClient, McpClientRegistry } from "./types.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 export interface McpResource {
   uri: string;
@@ -54,6 +55,7 @@ export function makeMcpResourceTools(registry: McpClientRegistry): Tool[] {
     parameters: z.object({
       server: z.string().optional().describe("Optional server name filter."),
     }),
+    output: jsonObjectOutput,
     isConcurrencySafe: () => true,
     async execute(args): Promise<ToolResult> {
       const names =
@@ -76,6 +78,7 @@ export function makeMcpResourceTools(registry: McpClientRegistry): Tool[] {
       server: z.string().min(1),
       uri: z.string().min(1),
     }),
+    output: jsonObjectOutput,
     isConcurrencySafe: () => true,
     async execute(args): Promise<ToolResult> {
       const client = registry.get(args.server);
@@ -96,6 +99,7 @@ export function makeMcpResourceTools(registry: McpClientRegistry): Tool[] {
     parameters: z.object({
       server: z.string().optional(),
     }),
+    output: jsonObjectOutput,
     isConcurrencySafe: () => true,
     async execute(args): Promise<ToolResult> {
       const names =

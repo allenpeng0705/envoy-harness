@@ -24,6 +24,7 @@ import {
   textResponse,
   toolCall,
 } from "../fixtures/fake-model.js";
+import { textToolOutput } from "../../src/tools/contract.js";
 
 describe("collaborationModeBlockReason", () => {
   it("allows everything in default", () => {
@@ -88,6 +89,7 @@ const writeTool: Tool = {
     path: z.string(),
     content: z.string(),
   }),
+  output: textToolOutput,
   async execute() {
     throw new Error("write should not run");
   },
@@ -97,6 +99,7 @@ const readTool: Tool = {
   name: "read_file",
   description: "read",
   parameters: z.object({ path: z.string() }),
+  output: textToolOutput,
   async execute() {
     return { content: "ok" };
   },

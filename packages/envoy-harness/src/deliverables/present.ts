@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import type { Session } from "../session.js";
 import type { Tool, ToolResult } from "../tools/types.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 export interface PresentedDeliverable {
   path: string;
@@ -24,6 +25,7 @@ export function makePresentTool(options: {
       path: z.string().min(1),
       note: z.string().optional(),
     }),
+    output: jsonObjectOutput,
     async execute(args): Promise<ToolResult> {
       const session = options.getSession();
       const entry: PresentedDeliverable = {

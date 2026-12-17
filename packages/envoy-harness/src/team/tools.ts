@@ -10,6 +10,7 @@ import type { TeamJobRegistry } from "../protocol/team-job-board.js";
 import { Team } from "./runner.js";
 import type { TeamConfig } from "./types.js";
 import { parseTeamToml } from "./toml.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 export interface MakeTeamToolsOptions {
   registry: TeamJobRegistry;
@@ -74,6 +75,7 @@ export function makeTeamTools(options: MakeTeamToolsOptions): Tool[] {
         .optional()
         .describe("Substituted for ${input} in objectives"),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       let config: TeamConfig;
       try {
@@ -144,6 +146,7 @@ export function makeTeamTools(options: MakeTeamToolsOptions): Tool[] {
     name: "team_jobs",
     description: "List jobs on the shared team job board.",
     parameters: z.object({}),
+    output: jsonObjectOutput,
     isConcurrencySafe: () => true,
     async execute(): Promise<ToolResult> {
       return {
@@ -158,6 +161,7 @@ export function makeTeamTools(options: MakeTeamToolsOptions): Tool[] {
     parameters: z.object({
       job_id: z.string().min(1),
     }),
+    output: jsonObjectOutput,
     isConcurrencySafe: () => true,
     async execute(args): Promise<ToolResult> {
       const job = registry.list().find((j) => j.jobId === args.job_id);

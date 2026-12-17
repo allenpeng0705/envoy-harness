@@ -72,6 +72,39 @@ describe("registerMcpTools", () => {
     expect(webOut.content).toEqual({ text: "hits", images: [] });
   });
 
+  it("keeps an error result when structuredContent misses the success schema", async () => {
+    const registry = new DefaultMcpClientRegistry();
+    registry.register({
+      serverName: "calc",
+      async listTools() {
+        return [
+          {
+            name: "add",
+            description: "Add",
+            inputSchema: z.object({}),
+            outputSchema: z.object({ result: z.number() }),
+          },
+        ];
+      },
+      async callTool() {
+        return {
+          content: [{ type: "text" as const, text: "overflow" }],
+          isError: true,
+          structuredContent: { error: "overflow" },
+        };
+      },
+      async close() {},
+    });
+    const tools = new ToolRegistry();
+    await registerMcpTools(tools, registry);
+    const out = await tools.get("mcp__calc__add")!.execute(
+      {},
+      { cwd: "/tmp", session: { id: "s" } as never, abortSignal: new AbortController().signal },
+    );
+    expect(out.isError).toBe(true);
+    expect(out.content).toEqual({ text: "overflow", images: [] });
+  });
+
   it("maps client errors to isError results", async () => {
     const registry = new DefaultMcpClientRegistry();
     registry.register(

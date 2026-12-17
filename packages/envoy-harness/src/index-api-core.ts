@@ -137,6 +137,11 @@ export {
 export {
   DuplicateToolError,
   ToolRegistry,
+  acceptToolResult,
+  jsonObjectOutput,
+  jsonTextOutput,
+  multimodalToolOutput,
+  textToolOutput,
   type ContentBlock,
   type Message,
   type Role,

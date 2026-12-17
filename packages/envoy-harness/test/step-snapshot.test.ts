@@ -20,11 +20,13 @@ import {
   type ModelResponse,
   type Tool,
 } from "../src/index.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 const echoTool: Tool = {
   name: "bash",
   description: "echo",
   parameters: z.object({ command: z.string() }),
+  output: textToolOutput,
   async execute() {
     return { content: "ok" };
   },
@@ -106,6 +108,7 @@ describe("per-step snapshot", () => {
       name: "write",
       description: "write",
       parameters: z.object({ path: z.string(), content: z.string() }),
+      output: textToolOutput,
       async execute() {
         return { content: "ok" };
       },

@@ -5,6 +5,7 @@ import type { Goal, GoalStore } from "./store.js";
 import { OBJECTIVE_ENERGY_EPSILON } from "./physiology.js";
 import { toGoalView } from "./view.js";
 import type { GoalPhysiologyEvent } from "../trace/types.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 export type GoalPhysiologyEmit = (
   event: Omit<GoalPhysiologyEvent, "ts" | "kind"> & {
@@ -95,6 +96,7 @@ export function makeGoalTools(storeOrOpts: GoalStore | MakeGoalToolsOptions): To
         standing_note: z.string().optional(),
         still_wanted_if_parent_gone: z.boolean().optional(),
       }),
+      output: jsonObjectOutput,
       async execute(args): Promise<ToolResult> {
         try {
           const goal = store.create({
@@ -123,6 +125,7 @@ export function makeGoalTools(storeOrOpts: GoalStore | MakeGoalToolsOptions): To
       description:
         "Fetch a goal/Objective by id (includes Energy, Entropy, standing).",
       parameters: z.object({ id: z.string().min(1) }),
+      output: jsonObjectOutput,
       isConcurrencySafe: () => true,
       async execute(args): Promise<ToolResult> {
         const goal = store.get(args.id);
@@ -147,6 +150,7 @@ export function makeGoalTools(storeOrOpts: GoalStore | MakeGoalToolsOptions): To
         standing_note: z.string().optional(),
         entropy: z.string().optional(),
       }),
+      output: jsonObjectOutput,
       async execute(args): Promise<ToolResult> {
         try {
           const goal = store.update(args.id, {
@@ -178,6 +182,7 @@ export function makeGoalTools(storeOrOpts: GoalStore | MakeGoalToolsOptions): To
         cost: z.number().positive(),
         note: z.string().optional(),
       }),
+      output: jsonObjectOutput,
       async execute(args): Promise<ToolResult> {
         try {
           if (args.note?.trim()) {
@@ -210,6 +215,7 @@ export function makeGoalTools(storeOrOpts: GoalStore | MakeGoalToolsOptions): To
         relevance: relevanceEnum,
         fact_summary: z.string().optional(),
       }),
+      output: jsonObjectOutput,
       async execute(args): Promise<ToolResult> {
         try {
           if (args.fact_summary?.trim()) {
@@ -249,6 +255,7 @@ export function makeGoalTools(storeOrOpts: GoalStore | MakeGoalToolsOptions): To
           .enum(["active", "paused", "completed", "blocked"])
           .optional(),
       }),
+      output: jsonObjectOutput,
       async execute(args): Promise<ToolResult> {
         try {
           const goal = store.markQuiescent(args.id, {

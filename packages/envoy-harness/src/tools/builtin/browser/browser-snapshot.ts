@@ -12,6 +12,7 @@ import {
   formatAccessibilityTree,
   getBrowserSessionManager,
 } from "./session.js";
+import { textToolOutput } from "../../contract.js";
 
 const params = z.object({});
 
@@ -25,6 +26,7 @@ export const browserSnapshotTool: Tool<typeof params> = {
     "browser_type. On newer Playwright builds that only expose ariaSnapshot YAML, " +
     "refs may be empty — use CSS/role selectors instead.",
   parameters: params,
+  output: textToolOutput,
   async execute(_args, ctx): Promise<ToolResult<string>> {
     const denied = requireBrowserAccess(ctx);
     if (denied) return denied;

@@ -30,6 +30,7 @@ import { spawn } from "node:child_process";
 import { z } from "zod";
 
 import type { Tool } from "../types.js";
+import { textToolOutput } from "../contract.js";
 
 /**
  * The git tool. One required discriminator: `op`.
@@ -91,6 +92,7 @@ export const gitTool: Tool<
     }),
     z.object({ op: z.literal("branchList") }),
   ]),
+  output: textToolOutput,
   async execute(input, ctx) {
     const args = (() => {
       switch (input.op) {

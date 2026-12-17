@@ -10,6 +10,7 @@ import type { Readable, Writable } from "node:stream";
 
 import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolContext } from "../tools/types.js";
+import { acceptToolResult } from "../tools/contract.js";
 import { zodToJsonSchema } from "../llm/http.js";
 import { encodeFrame, FrameDecoder } from "../protocol/framing.js";
 import type { JsonRpcMessage } from "../protocol/types.js";
@@ -101,7 +102,10 @@ export async function runStdioMcpServer(
               ? { recordUndo: options.toolContext.recordUndo }
               : {}),
           };
-          const result = await tool.execute(parsed.data, ctx);
+          const result = acceptToolResult(
+            tool,
+            await tool.execute(parsed.data, ctx),
+          );
           const text =
             typeof result.content === "string"
               ? result.content

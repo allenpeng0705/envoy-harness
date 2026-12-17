@@ -46,6 +46,7 @@ import {
   textResponse,
   toolCall,
 } from "./fixtures/fake-model.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 function makeSession(): Session {
   const meta: SessionMetadata = {
@@ -60,6 +61,7 @@ const echoTool: Tool<z.ZodObject<{ message: z.ZodString }>> = {
   name: "echo",
   description: "Echo a message.",
   parameters: z.object({ message: z.string() }),
+  output: textToolOutput,
   async execute({ message }) {
     return { content: message };
   },
@@ -69,6 +71,7 @@ const failTool: Tool<z.ZodObject<{ reason: z.ZodString }>> = {
   name: "fail",
   description: "Always throws.",
   parameters: z.object({ reason: z.string() }),
+  output: textToolOutput,
   async execute() {
     throw new Error("intentional failure");
   },
@@ -292,6 +295,7 @@ describe("Agent: tool call flow", () => {
       name: "bash",
       description: "run a shell command",
       parameters: z.object({ command: z.string() }),
+      output: textToolOutput,
       async execute({ command }) {
         return { content: `ran: ${command}` };
       },
@@ -330,6 +334,7 @@ describe("Agent: tool call flow", () => {
       name: "bash",
       description: "run a shell command",
       parameters: z.object({ command: z.string() }),
+      output: textToolOutput,
       async execute({ command }) {
         return { content: `ran: ${command}` };
       },
@@ -347,6 +352,7 @@ describe("Agent: tool call flow", () => {
       name: "read_file",
       description: "read a file",
       parameters: z.object({ path: z.string() }),
+      output: textToolOutput,
       async execute({ path }) {
         return { content: `file: ${path}` };
       },
@@ -384,6 +390,7 @@ describe("Agent: tool call flow", () => {
       name: "tool_a",
       description: "a",
       parameters: z.object({ command: z.string() }),
+      output: textToolOutput,
       async execute() {
         return { content: "a" };
       },
@@ -392,6 +399,7 @@ describe("Agent: tool call flow", () => {
       name: "tool_b",
       description: "b",
       parameters: z.object({ command: z.string() }),
+      output: textToolOutput,
       async execute() {
         return { content: "b" };
       },
@@ -623,6 +631,7 @@ describe("Agent: hooks", () => {
       name: "echo",
       description: "echo a message",
       parameters: z.object({ message: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         received.push(args);
         return { content: args.message };

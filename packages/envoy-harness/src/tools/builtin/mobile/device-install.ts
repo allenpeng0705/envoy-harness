@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Tool } from "../../types.js";
 import { runHostCommand } from "./exec.js";
 import { requireMobileAccess } from "./gate.js";
+import { textToolOutput } from "../../contract.js";
 
 const params = z.object({
   platform: z.enum(["ios", "android", "flutter", "auto"]).optional(),
@@ -21,6 +22,7 @@ export const deviceInstallTool: Tool<typeof params> = {
     "Install an app artifact on a device: iOS .app via simctl, Android .apk via adb, " +
     "or Flutter via `flutter install`. Pass the artifact or project path.",
   parameters: params,
+  output: textToolOutput,
   async execute(args, ctx) {
     const denied = requireMobileAccess(ctx);
     if (denied) return denied;

@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Tool, ToolResult } from "../../types.js";
 import { requireBrowserAccess } from "./gate.js";
 import { browserSessionKey, getBrowserSessionManager } from "./session.js";
+import { textToolOutput } from "../../contract.js";
 
 const params = z.object({
   key: z
@@ -21,6 +22,7 @@ export const browserPressTool: Tool<typeof params> = {
   isConcurrencySafe: () => false,
   description: "Press a keyboard key in the shared browser page.",
   parameters: params,
+  output: textToolOutput,
   async execute(args, ctx): Promise<ToolResult<string>> {
     const denied = requireBrowserAccess(ctx);
     if (denied) return denied;

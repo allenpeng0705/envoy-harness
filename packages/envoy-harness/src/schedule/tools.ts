@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import type { Tool, ToolResult } from "../tools/types.js";
 import type { ScheduleStore } from "./store.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 export function makeScheduleTools(store: ScheduleStore): Tool[] {
   const create: Tool = {
@@ -22,6 +23,7 @@ export function makeScheduleTools(store: ScheduleStore): Tool[] {
         .optional()
         .describe("Repeat interval in ms."),
     }),
+    output: jsonObjectOutput,
     async execute(args): Promise<ToolResult> {
       const task = store.create(args);
       return { content: JSON.stringify({ ok: true, task }) };
@@ -37,6 +39,7 @@ export function makeScheduleTools(store: ScheduleStore): Tool[] {
       everyMs: z.number().int().positive().optional(),
       runAt: z.string().optional(),
     }),
+    output: jsonObjectOutput,
     async execute(args): Promise<ToolResult> {
       try {
         const { id, ...patch } = args;
@@ -54,6 +57,7 @@ export function makeScheduleTools(store: ScheduleStore): Tool[] {
     name: "schedule_list",
     description: "List scheduled tasks.",
     parameters: z.object({}),
+    output: jsonObjectOutput,
     isConcurrencySafe: () => true,
     async execute(): Promise<ToolResult> {
       return { content: JSON.stringify({ ok: true, tasks: store.list() }) };
@@ -63,6 +67,7 @@ export function makeScheduleTools(store: ScheduleStore): Tool[] {
     name: "schedule_view",
     description: "View one scheduled task.",
     parameters: z.object({ id: z.string().min(1) }),
+    output: jsonObjectOutput,
     isConcurrencySafe: () => true,
     async execute(args): Promise<ToolResult> {
       const task = store.view(args.id);

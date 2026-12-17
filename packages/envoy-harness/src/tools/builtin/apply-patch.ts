@@ -14,6 +14,7 @@ import { z } from "zod";
 import { policyFromMode } from "../../permissions/policy.js";
 import type { SandboxPolicy } from "../../types.js";
 import type { Tool } from "../types.js";
+import { jsonObjectOutput } from "../contract.js";
 
 const Params = z.object({
   patch: z
@@ -181,6 +182,7 @@ export const applyPatchTool: Tool = {
     "Prefer this over separate edit calls for multi-file or multi-region changes. " +
     "Context matching tolerates whitespace drift and small line shifts.",
   parameters: Params,
+  output: jsonObjectOutput,
   isConcurrencySafe: () => false,
   async execute({ patch }, ctx) {
     const hunks = parsePatch(patch);

@@ -8,6 +8,7 @@ import type { MultimodalToolContent } from "../../multimodal.js";
 import type { Tool, ToolResult } from "../../types.js";
 import { requireBrowserAccess } from "./gate.js";
 import { browserSessionKey, getBrowserSessionManager } from "./session.js";
+import { multimodalToolOutput } from "../../contract.js";
 
 const params = z.object({});
 
@@ -19,6 +20,7 @@ export const browserScreenshotTool: Tool<typeof params> = {
     "Capture a PNG screenshot of the shared browser page and return it as " +
     "vision content for the model (multimodal tool result).",
   parameters: params,
+  output: multimodalToolOutput,
   async execute(
     _args,
     ctx,

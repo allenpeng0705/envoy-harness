@@ -16,6 +16,7 @@ import {
   type ModelResponse,
   type ToolContext,
 } from "../src/index.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 function makeCtx(): ToolContext {
   return {
@@ -36,6 +37,7 @@ describe("makeRunCodeTool", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         return { content: String((args as { text: string }).text) };
       },
@@ -77,6 +79,7 @@ describe("makeRunCodeTool", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         n += 1;
         return { content: String((args as { text: string }).text) };
@@ -112,6 +115,7 @@ describe("makeRunCodeTool", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         return { content: String((args as { text: string }).text) };
       },
@@ -163,6 +167,7 @@ describe("makeRunCodeTool", () => {
       name: "slow_echo",
       description: "slow",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       async execute(args) {
         inFlight += 1;
@@ -207,6 +212,7 @@ describe("makeRunCodeTool", () => {
       name: "safe",
       description: "safe",
       parameters: z.object({ n: z.number() }),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       async execute(args) {
         timeline.push(`safe-start-${(args as { n: number }).n}`);
@@ -219,6 +225,7 @@ describe("makeRunCodeTool", () => {
       name: "exclusive",
       description: "exclusive",
       parameters: z.object({}),
+      output: textToolOutput,
       async execute() {
         timeline.push("ex-start");
         await new Promise((r) => setTimeout(r, 20));
@@ -259,6 +266,7 @@ describe("makeRunCodeTool", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       isConcurrencySafe: () => true,
       async execute(args) {
         return { content: String((args as { text: string }).text) };

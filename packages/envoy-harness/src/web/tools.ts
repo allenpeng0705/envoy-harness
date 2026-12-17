@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Tool, ToolResult } from "../tools/types.js";
 import type { WebRuntime } from "./types.js";
 import { WebError } from "./types.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 function errResult(err: unknown): ToolResult {
   if (err instanceof WebError) {
@@ -38,6 +39,7 @@ export function makeWebTools(runtime: WebRuntime): Tool[] {
         .optional()
         .describe("Max sources to return (default 5)"),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       try {
         const result = await runtime.search(
@@ -62,6 +64,7 @@ export function makeWebTools(runtime: WebRuntime): Tool[] {
     parameters: z.object({
       url: z.string().url().describe("HTTP(S) URL to fetch"),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       try {
         const result = await runtime.fetch(

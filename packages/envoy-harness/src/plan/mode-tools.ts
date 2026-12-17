@@ -16,6 +16,7 @@ import {
   createPlanState,
   type PlanState,
 } from "./state.js";
+import { textToolOutput } from "../tools/contract.js";
 
 const APPROVE = "Approve plan and continue";
 const KEEP = "Keep planning";
@@ -50,6 +51,7 @@ export function makeEnterPlanModeTool(opts: {
         .optional()
         .describe("Short reason shown to the human for switching."),
     }),
+    output: textToolOutput,
     async execute(args, ctx) {
       const current = ctx.session.getPlan() ?? createPlanState();
       if (current.active) {
@@ -109,6 +111,7 @@ export function makeExitPlanModeTool(opts: {
           "The complete plan as markdown, starting with a # heading that names it.",
         ),
     }),
+    output: textToolOutput,
     async execute(args, ctx) {
       let current: PlanState =
         ctx.session.getPlan() ?? createPlanState();

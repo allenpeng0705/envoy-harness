@@ -19,6 +19,7 @@ import {
   type SubagentInput,
 } from "../src/index.js";
 import { policyFromMode } from "../src/permissions/policy.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 function text(t: string): ModelResponse["content"][number] {
   return { type: "text", text: t };
@@ -118,6 +119,7 @@ describe("C2 repeat-tool reminder", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         return { content: String((args as { text: string }).text) };
       },
@@ -153,6 +155,7 @@ describe("C2 repeat-tool reminder", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         return { content: String((args as { text: string }).text) };
       },
@@ -185,6 +188,7 @@ describe("C2 repeat-tool reminder", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         return { content: String((args as { text: string }).text) };
       },
@@ -228,6 +232,7 @@ describe("C2 repeat-tool reminder", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         n += 1;
         if (n === 3) {
@@ -276,6 +281,7 @@ describe("C2 repeat-tool reminder", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         return { content: String((args as { text: string }).text) };
       },
@@ -594,6 +600,7 @@ describe("C2 repeat failure streak", () => {
       name: "fail",
       description: "fail",
       parameters: z.object({ reason: z.string() }),
+      output: textToolOutput,
       async execute() {
         return { content: "boom", isError: true };
       },
@@ -633,6 +640,7 @@ describe("C2 repeat failure streak", () => {
       name: "flaky",
       description: "flaky",
       parameters: z.object({ x: z.string() }),
+      output: textToolOutput,
       async execute() {
         n += 1;
         if (n === 3) return { content: "ok" };

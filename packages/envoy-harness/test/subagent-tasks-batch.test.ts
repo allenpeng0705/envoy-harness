@@ -21,6 +21,7 @@ import {
   type SubagentResult,
   type ToolContext,
 } from "../src/index.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 function text(t: string): ModelResponse["content"][number] {
   return { type: "text", text: t };
@@ -319,6 +320,7 @@ describe("Agent settlement flush", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         agent.enqueueSettlementNotice(
           "[system] Sub-agent settled: Background subagent mid finished and will do no further work unless you send it more. (job=jm)\nIts closing message:\ndone",

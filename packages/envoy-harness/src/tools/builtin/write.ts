@@ -44,6 +44,7 @@ import {
   isCredentialPathDenied,
 } from "../../sandbox/credential-deny.js";
 import type { Tool } from "../types.js";
+import { textToolOutput } from "../contract.js";
 
 /**
  * The write tool. Two required parameters: `path`
@@ -72,6 +73,7 @@ export const writeTool: Tool<
       .optional()
       .describe("If true, mkdir -p the parent directory before writing"),
   }),
+  output: textToolOutput,
   async execute({ path: filePath, content, createDirectories }, ctx) {
     const resolved = path.isAbsolute(filePath)
       ? filePath

@@ -13,6 +13,7 @@ import {
   type PlanItemPriority,
   type PlanItemStatus,
 } from "./items.js";
+import { textToolOutput } from "../tools/contract.js";
 
 const statusSchema = z.enum([
   "pending",
@@ -47,6 +48,7 @@ export function makeTodoWriteTool(opts: {
         .array(entrySchema)
         .describe("Complete checklist — replaces the previous list."),
     }),
+    output: textToolOutput,
     async execute(args, ctx) {
       const items: PlanItem[] = args.todos.map(
         (

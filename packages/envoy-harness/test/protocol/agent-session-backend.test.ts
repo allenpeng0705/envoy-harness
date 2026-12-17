@@ -22,6 +22,7 @@ import {
   FakeModel,
   textResponse,
 } from "../fixtures/fake-model.js";
+import { textToolOutput } from "../../src/tools/contract.js";
 
 describe("createAgentSessionBackend", () => {
   it("cancel calls agent.cancelTurn (not dispose via abort)", async () => {
@@ -304,6 +305,7 @@ describe("createAgentSessionBackend", () => {
               name: "bash",
               description: "shell",
               parameters: z.object({ command: z.string() }),
+              output: textToolOutput,
               async execute({ command }) {
                 return { content: `ran: ${command}` };
               },
@@ -362,6 +364,7 @@ describe("createAgentSessionBackend", () => {
               name: "bash",
               description: "shell",
               parameters: z.object({ command: z.string() }),
+              output: textToolOutput,
               async execute({ command }) {
                 return { content: `ran: ${command}` };
               },

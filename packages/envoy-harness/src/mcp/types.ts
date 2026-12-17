@@ -46,6 +46,11 @@ export interface McpTool {
   description: string;
   /** JSON Schema for the tool's input, as a zod schema. */
   inputSchema: z.ZodTypeAny;
+  /**
+   * JSON Schema for structured tool output, when the server sends one.
+   * Absent means the server did not declare an output contract.
+   */
+  outputSchema?: z.ZodTypeAny;
 }
 
 /**
@@ -96,6 +101,8 @@ export interface McpCallToolResult {
   >;
   /** If true, the tool call failed (per the MCP spec). */
   isError?: boolean;
+  /** Present when the server declares `outputSchema`. */
+  structuredContent?: unknown;
 }
 
 /**

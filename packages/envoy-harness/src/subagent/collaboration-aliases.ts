@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { Tool, ToolResult } from "../tools/types.js";
 import type { InboxContent } from "../agent/inbox.js";
 import type { InboxTarget } from "../agent/inbox.js";
+import { textToolOutput } from "../tools/contract.js";
 
 function toolByName(
   tools: ReadonlyArray<Tool>,
@@ -59,6 +60,7 @@ export function makeCollaborationAliasTools(
       "run_in_background: true for steerable children. The child's " +
       "session id is its thread id for followup_task / wait_agent / close_agent.",
     parameters: z.object({}).passthrough(),
+    output: textToolOutput,
     isConcurrencySafe: () => true,
     async execute(args, ctx) {
       return delegate(underlying, "task", args, ctx);
@@ -75,6 +77,7 @@ export function makeCollaborationAliasTools(
       message: z.string().min(1),
       delivery: z.enum(["queue", "trigger"]).optional(),
     }),
+    output: textToolOutput,
     async execute(args, ctx) {
       return delegate(underlying, "send_message", args, ctx);
     },
@@ -89,6 +92,7 @@ export function makeCollaborationAliasTools(
       message: z.string().min(1),
       delivery: z.enum(["queue", "trigger"]).optional(),
     }),
+    output: textToolOutput,
     async execute(args, ctx) {
       return delegate(underlying, "send_message", args, ctx);
     },
@@ -106,6 +110,7 @@ export function makeCollaborationAliasTools(
       job_ids: z.array(z.string().min(1)).optional(),
       timeout_ms: z.number().int().positive().optional(),
     }),
+    output: textToolOutput,
     async execute(args, ctx) {
       const agentIds = [
         ...(args.agent_ids ?? []),
@@ -171,6 +176,7 @@ export function makeCollaborationAliasTools(
       agent_id: z.string().min(1),
       reason: z.string().optional(),
     }),
+    output: textToolOutput,
     async execute(args, ctx) {
       return delegate(underlying, "interrupt_agent", args, ctx);
     },

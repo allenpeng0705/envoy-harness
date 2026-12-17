@@ -8,6 +8,7 @@ import type { Tool, ToolResult } from "../tools/types.js";
 import { createProcessJobHooks } from "./process-provider.js";
 import type { JobRegistry, JobSnapshot } from "./types.js";
 import { JobError } from "./types.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 function publicSnap(s: JobSnapshot): Record<string, unknown> {
   return {
@@ -54,6 +55,7 @@ export function makeJobTools(registry: JobRegistry): Tool[] {
         .optional()
         .describe("Cap retained output bytes (default 256KiB)"),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       try {
         const label = args.label ?? args.command;
@@ -91,6 +93,7 @@ export function makeJobTools(registry: JobRegistry): Tool[] {
     parameters: z.object({
       id: z.string().describe("Job id from job_start"),
     }),
+    output: jsonObjectOutput,
     isConcurrencySafe: () => true,
     async execute(args, ctx): Promise<ToolResult> {
       try {
@@ -130,6 +133,7 @@ export function makeJobTools(registry: JobRegistry): Tool[] {
           "Max wait in ms when wait: true (default 30000, capped at 600000).",
         ),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       try {
         if (args.wait === true) {
@@ -200,6 +204,7 @@ export function makeJobTools(registry: JobRegistry): Tool[] {
         .optional()
         .describe("Max wait in ms (default 60000)"),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       try {
         const snap = await registry.wait(
@@ -222,6 +227,7 @@ export function makeJobTools(registry: JobRegistry): Tool[] {
       id: z.string().describe("Job id from job_start"),
       reason: z.string().optional().describe("Optional cancel reason"),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       try {
         registry.markSettlementKilledByModel(args.id);
@@ -243,6 +249,7 @@ export function makeJobTools(registry: JobRegistry): Tool[] {
     description:
       "List background jobs visible to this session (owned + unowned).",
     parameters: z.object({}),
+    output: jsonObjectOutput,
     isConcurrencySafe: () => true,
     async execute(_args, ctx): Promise<ToolResult> {
       try {

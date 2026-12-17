@@ -36,6 +36,7 @@ import {
   parseError,
 } from "../src/llm/openai.js";
 import type { Message, Tool } from "../src/tools/types.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 describe("createProviderAdapter — OpenAI-compatible endpoints", () => {
   it("honors OPENAI_BASE_URL for openai providers (MiniMax / Envoy Local / LiteLLM)", () => {
@@ -155,11 +156,15 @@ describe("createProviderAdapter — MiniMax / GLM / Qwen dispatch", () => {
 /** Build a minimal Tool for tests. */
 function makeTool(overrides: Partial<Tool> & Pick<Tool, "name" | "parameters">): Tool {
   return {
-    description: `desc for ${overrides.name}`,
-    async execute(_args, _ctx) {
-      return { content: "ok" };
-    },
-    ...overrides,
+    name: overrides.name,
+    description: overrides.description ?? `desc for ${overrides.name}`,
+    parameters: overrides.parameters,
+    output: overrides.output ?? textToolOutput,
+    execute: overrides.execute ?? (async () => ({ content: "ok" })),
+    ...(overrides.timeoutMs !== undefined ? { timeoutMs: overrides.timeoutMs } : {}),
+    ...(overrides.isConcurrencySafe !== undefined
+      ? { isConcurrencySafe: overrides.isConcurrencySafe }
+      : {}),
   };
 }
 

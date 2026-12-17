@@ -17,6 +17,7 @@ import type {
   PendingInboxStoredEntry,
 } from "../session.js";
 import type { ContentBlock, Tool, ToolResult } from "../tools/types.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 /** Where a host message is parked until the agent admits it. */
 export type InboxTarget = "next-turn" | "next-step";
@@ -183,6 +184,7 @@ export function makeWaitInboxActivityTool(options: {
         .optional()
         .describe("Max wait in ms (default 60000, capped at 600000)"),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       const timeoutMs = Math.min(args.timeout_ms ?? 60_000, 600_000);
       try {

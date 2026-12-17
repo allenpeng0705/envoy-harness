@@ -33,6 +33,7 @@ import {
   isCredentialPathDenied,
 } from "../../sandbox/credential-deny.js";
 import { decodeUtf8Within } from "../../util/retention.js";
+import { textToolOutput } from "../contract.js";
 
 /**
  * The read_file tool. Single required parameter: `path`.
@@ -63,6 +64,7 @@ export const readFileTool: Tool<
         "Maximum bytes to read. Defaults to 1 MB. Larger files are truncated.",
       ),
   }),
+  output: textToolOutput,
   async execute({ path: filePath, maxBytes }, ctx) {
     const resolved = path.isAbsolute(filePath)
       ? filePath

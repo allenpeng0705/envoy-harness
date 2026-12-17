@@ -16,6 +16,7 @@ import type {
 } from "./types.js";
 import { TerminalError } from "./types.js";
 import { decodeUtf8Within, encodeUtf8 } from "../util/retention.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 const SIGNAL_SCHEMA = z.enum([
   "SIGINT",
@@ -171,6 +172,7 @@ export function makeTerminalTools(
         .optional()
         .describe("Initial working directory (defaults to session cwd)"),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       try {
         const result = await service.spawn(
@@ -212,6 +214,7 @@ export function makeTerminalTools(
             "job_wait, and cancel via job_kill (SIGINT)",
         ),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       // SECURITY: gate the mutation before anything is written.
       const refusal = terminalWriteRefusal(
@@ -314,6 +317,7 @@ export function makeTerminalTools(
         .optional()
         .describe("Requested line count (default 500)"),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       try {
         const result = service.read(ctx.session.id, args.sessionId, {
@@ -348,6 +352,7 @@ export function makeTerminalTools(
       sessionId: z.string().describe("Terminal session id"),
       signal: SIGNAL_SCHEMA.describe("POSIX signal to deliver"),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       // SECURITY: signalling a live process group is a mutation.
       const refusal = terminalWriteRefusal(
@@ -376,6 +381,7 @@ export function makeTerminalTools(
     parameters: z.object({
       sessionId: z.string().describe("Terminal session id"),
     }),
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       try {
         const closed = await service.kill(
@@ -398,6 +404,7 @@ export function makeTerminalTools(
     name: "terminal_list",
     description: "List persistent terminal sessions owned by this session.",
     parameters: z.object({}),
+    output: jsonObjectOutput,
     async execute(_args, ctx): Promise<ToolResult> {
       try {
         const list = service.list(ctx.session.id);

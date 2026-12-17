@@ -6,6 +6,9 @@ import * as vm from "node:vm";
 import { z } from "zod";
 
 import type { Tool, ToolContext, ToolResult } from "../types.js";
+import {
+  acceptToolResult, jsonObjectOutput,
+} from "../contract.js";
 import type { ToolRegistry } from "../registry.js";
 import type { CodeModeGrantStore } from "./grants.js";
 import { createInMemoryCodeModeGrantStore } from "./grants.js";
@@ -116,7 +119,10 @@ export function makeCodeModeTools(options: MakeCodeModeToolsOptions): Tool[] {
           : {}),
         ...(ctx.execWorld !== undefined ? { execWorld: ctx.execWorld } : {}),
       };
-      const result = await tool.execute(parsed, toolCtx);
+      const result = acceptToolResult(
+        tool,
+        await tool.execute(parsed, toolCtx),
+      );
       invokes.push({
         name,
         ok: result.isError !== true,
@@ -190,6 +196,7 @@ export function makeCodeModeTools(options: MakeCodeModeToolsOptions): Tool[] {
       "tool namespaces with grantNamespaces (or prior tool_search). " +
       "Prefix with // @exec:async to return a cellId and finish via code_mode_wait.",
     parameters: ExecParams,
+    output: jsonObjectOutput,
     isConcurrencySafe: () => false,
     async execute(args, ctx): Promise<ToolResult> {
       if (args.grantNamespaces !== undefined) {
@@ -251,6 +258,7 @@ export function makeCodeModeTools(options: MakeCodeModeToolsOptions): Tool[] {
     name: "code_mode_wait",
     description: "Wait for an async code_mode_exec cell to finish.",
     parameters: WaitParams,
+    output: jsonObjectOutput,
     isConcurrencySafe: () => false,
     async execute(args): Promise<ToolResult> {
       const entry = pending.get(args.cellId);

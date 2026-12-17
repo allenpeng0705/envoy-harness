@@ -22,6 +22,7 @@ import {
   type ModelAdapter,
   type ModelResponse,
 } from "../src/index.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 function text(t: string): ModelResponse["content"][number] {
   return { type: "text", text: t };
@@ -279,6 +280,7 @@ describe("e2e: run_code orchestration", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         return { content: `echo:${(args as { text: string }).text}` };
       },
@@ -449,6 +451,7 @@ describe("e2e: Guardian blocks a tool batch", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute() {
         executed += 1;
         return { content: "should-not-run" };
@@ -494,6 +497,7 @@ describe("e2e: work_budget second tool batch", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         executed += 1;
         return { content: String((args as { text: string }).text) };

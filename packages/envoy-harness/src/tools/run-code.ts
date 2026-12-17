@@ -13,6 +13,9 @@ import * as vm from "node:vm";
 import { z } from "zod";
 
 import type { Tool, ToolContext, ToolResult } from "./types.js";
+import {
+  acceptToolResult, jsonObjectOutput,
+} from "./contract.js";
 import type { ToolRegistry } from "./registry.js";
 
 export interface MakeRunCodeToolOptions {
@@ -163,6 +166,7 @@ export function makeRunCodeTool(options: MakeRunCodeToolOptions): Tool {
     name: "run_code",
     description,
     parameters: RunCodeParams,
+    output: jsonObjectOutput,
     // Exclusive at the model batch level: owns nested tool work.
     isConcurrencySafe: () => false,
     async execute(args, ctx): Promise<ToolResult> {
@@ -225,7 +229,10 @@ export function makeRunCodeTool(options: MakeRunCodeToolOptions): Tool {
             ? { sandboxPolicy: ctx.sandboxPolicy }
             : {}),
         };
-        const result = await tool.execute(parsed, toolCtx);
+        const result = acceptToolResult(
+          tool,
+          await tool.execute(parsed, toolCtx),
+        );
         const entry: PtcDispatchEntry = {
           id: callId,
           name,

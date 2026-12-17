@@ -30,6 +30,7 @@ import {
   type ModelResponse,
   type Tool,
 } from "../src/index.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 /** A registry that records every event name it is asked to fire. */
 function recordingHooks(): { hooks: HookRegistry; seen: HookEventName[] } {
@@ -77,6 +78,7 @@ const echoTool: Tool = {
   name: "bash",
   description: "echo",
   parameters: z.object({ command: z.string() }),
+  output: textToolOutput,
   async execute() {
     return { content: "done" };
   },

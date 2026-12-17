@@ -10,6 +10,7 @@ import { z } from "zod";
 import { encodeFrame, FrameDecoder } from "../src/protocol/framing.js";
 import { runStdioMcpServer } from "../src/mcp/stdio-server.js";
 import { ToolRegistry } from "../src/tools/registry.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 function readFrame(decoder: FrameDecoder) {
   return decoder.take()[0] as unknown as Record<string, unknown>;
@@ -22,6 +23,7 @@ describe("runStdioMcpServer", () => {
       name: "echo",
       description: "Echo a message",
       parameters: z.object({ msg: z.string() }),
+      output: textToolOutput,
       execute: async (args) => ({ content: args.msg }),
     });
 

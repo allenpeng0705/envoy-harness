@@ -29,6 +29,7 @@ import { assembleTurnContext } from "../src/context/turn-context.js";
 import { makeTaskTool } from "../src/subagent/tools.js";
 import type { MeshSubmitter, SubagentResult } from "../src/subagent/types.js";
 import { FakeModel } from "./fixtures/fake-model.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 function okResult(text: string): SubagentResult {
   return {
@@ -293,6 +294,7 @@ describe("Wave 11.4 subtraction experiments", () => {
       name: "bash",
       description: "stub",
       parameters: z.object({ command: z.string() }),
+      output: textToolOutput,
       async execute() {
         return { content: "purpose\n" };
       },

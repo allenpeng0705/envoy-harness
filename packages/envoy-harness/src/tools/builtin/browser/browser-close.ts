@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Tool, ToolResult } from "../../types.js";
 import { requireBrowserAccess } from "./gate.js";
 import { browserSessionKey, getBrowserSessionManager } from "./session.js";
+import { textToolOutput } from "../../contract.js";
 
 const params = z.object({});
 
@@ -16,6 +17,7 @@ export const browserCloseTool: Tool<typeof params> = {
   isConcurrencySafe: () => false,
   description: "Close the shared Playwright page/context for this session.",
   parameters: params,
+  output: textToolOutput,
   async execute(_args, ctx): Promise<ToolResult<string>> {
     const denied = requireBrowserAccess(ctx);
     if (denied) return denied;

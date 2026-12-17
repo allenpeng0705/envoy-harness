@@ -15,6 +15,7 @@ import {
   type ModelAdapter,
   type ModelResponse,
 } from "../src/index.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 function text(t: string): ModelResponse["content"][number] {
   return { type: "text", text: t };
@@ -36,6 +37,7 @@ describe("GuardianReviewer", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute(args) {
         executed += 1;
         return { content: String((args as { text: string }).text) };
@@ -86,6 +88,7 @@ describe("GuardianReviewer", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute() {
         executed += 1;
         return { content: "x" };
@@ -138,6 +141,7 @@ describe("GuardianReviewer", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute() {
         executed += 1;
         return { content: "ok" };
@@ -193,6 +197,7 @@ describe("GuardianReviewer", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ text: z.string() }),
+      output: textToolOutput,
       async execute() {
         return { content: "ok" };
       },

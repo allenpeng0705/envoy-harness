@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Tool } from "../../types.js";
 import { runHostCommand } from "./exec.js";
 import { requireMobileAccess } from "./gate.js";
+import { textToolOutput } from "../../contract.js";
 
 const params = z.object({
   platform: z.enum(["ios", "android"]).describe("Target platform"),
@@ -78,6 +79,7 @@ export const deviceBootTool: Tool<typeof params> = {
     "Boot or shutdown an iOS Simulator (simctl) or Android emulator/device (adb). " +
     "Optionally wait until ready. Use device_list to discover ids.",
   parameters: params,
+  output: textToolOutput,
   async execute(args, ctx) {
     const denied = requireMobileAccess(ctx);
     if (denied) return denied;

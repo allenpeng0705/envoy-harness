@@ -11,6 +11,7 @@ import type { MultimodalToolContent } from "../../multimodal.js";
 import type { Tool, ToolResult } from "../../types.js";
 import { runHostCommand } from "./exec.js";
 import { requireMobileAccess } from "./gate.js";
+import { multimodalToolOutput } from "../../contract.js";
 
 const params = z.object({
   platform: z.enum(["ios", "android"]),
@@ -25,6 +26,7 @@ export const deviceScreenshotTool: Tool<typeof params> = {
     "Capture a PNG screenshot from an iOS Simulator or Android device and " +
     "return it as vision content for the model (multimodal tool result).",
   parameters: params,
+  output: multimodalToolOutput,
   async execute(args, ctx): Promise<ToolResult<MultimodalToolContent | string>> {
     const denied = requireMobileAccess(ctx);
     if (denied) return denied;

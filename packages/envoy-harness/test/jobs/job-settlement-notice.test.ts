@@ -23,6 +23,7 @@ import {
   JOB_SETTLEMENT_NOTICE_PREFIX,
   SETTLEMENT_NOTICE_PREFIX,
 } from "../../src/subagent/settlement-notice.js";
+import { textToolOutput } from "../../src/tools/contract.js";
 
 function scriptedModel(
   responses: ReadonlyArray<ModelResponse["content"]>,
@@ -385,6 +386,7 @@ describe("bash job settlement notices", () => {
       name: "settle_now",
       description: "start and settle a bash job",
       parameters: z.object({}),
+      output: textToolOutput,
       async execute() {
         const c = controllableJob();
         jobs.start({

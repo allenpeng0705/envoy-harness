@@ -54,6 +54,7 @@ import type {
   SubagentInput,
   SubagentResult,
 } from "./types.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 /** How long a background child lives. */
 export type SubagentBackgroundMode = "one-shot" | "continuable";
@@ -300,6 +301,7 @@ export function makeWaitAgentsTool(options: {
       "excerpt. Prefer this over busy-polling job_status. Does not cancel " +
       "timed-out children.",
     parameters: WaitAgentsParams,
+    output: jsonObjectOutput,
     async execute(args, ctx): Promise<ToolResult> {
       const jobIds = args.job_ids ?? [];
       const agentIds = args.agent_ids ?? [];
@@ -481,6 +483,7 @@ export function makeSubagentControlTools(
       "send_message / interrupt_agent, or to check whether a background " +
       "child is still running.",
     parameters: ListAgentsParams,
+    output: jsonObjectOutput,
     isConcurrencySafe: () => true,
     async execute(): Promise<ToolResult> {
       let records =
@@ -523,6 +526,7 @@ export function makeSubagentControlTools(
       "`run_in_background` in `continuable` mode (a one-shot child has " +
       "already settled).",
     parameters: SendMessageParams,
+    output: jsonObjectOutput,
     async execute(args): Promise<ToolResult> {
       const resolved = resolveOwnedHandle(args.agent_id);
       if ("error" in resolved) return errResult(resolved.error);
@@ -571,6 +575,7 @@ export function makeSubagentControlTools(
       "To cancel the child's background job entirely, use job_kill on its " +
       "job id instead.",
     parameters: InterruptAgentParams,
+    output: jsonObjectOutput,
     async execute(args): Promise<ToolResult> {
       const resolved = resolveOwnedHandle(args.agent_id);
       if ("error" in resolved) {

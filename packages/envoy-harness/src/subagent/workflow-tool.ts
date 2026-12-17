@@ -24,6 +24,7 @@ import {
 } from "./deadline.js";
 import type { MeshSubmitter, SubagentInput, SubagentResult } from "./types.js";
 import { parallel, pipeline } from "./workflow.js";
+import { jsonObjectOutput } from "../tools/contract.js";
 
 const WorkflowTaskSchema = z.object({
   objective: z.string().min(1).describe("What this step/child should do"),
@@ -153,6 +154,7 @@ export function makeWorkflowTool(options: MakeWorkflowToolOptions): Tool {
       "this when you need structured parallel or sequential orchestration " +
       "in one tool call. Prefer sponsor_goal_id when Objectives are active.",
     parameters: WorkflowParams,
+    output: jsonObjectOutput,
     // Exclusive: owns many child sessions; do not parallelize with other tools.
     async execute(args, ctx): Promise<ToolResult> {
       const tasks = args.tasks.map(toInput);

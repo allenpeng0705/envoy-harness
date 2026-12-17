@@ -23,6 +23,7 @@ import {
 } from "../tools/multimodal.js";
 import { withExposure } from "../tools/deferred.js";
 import type { Tool, ToolResult } from "../tools/types.js";
+import { mcpContentBlocks, multimodalToolOutput } from "../tools/contract.js";
 import {
   mcpToolName,
   parseMcpToolName,
@@ -113,10 +114,47 @@ export async function registerMcpTools(
         name: fullName,
         description: tool.description,
         parameters: tool.inputSchema,
+        output: multimodalToolOutput,
         async execute(args): Promise<ToolResult> {
+          const meta = {
+            mcp: {
+              server: parsed?.serverName ?? serverName,
+              tool: parsed?.toolName ?? tool.name,
+            },
+          };
           try {
             const result = await client.callTool(tool.name, args);
-            return { content: mcpResultToMultimodal(result) };
+            const blocks = mcpContentBlocks.safeParse(result.content);
+            if (!blocks.success) {
+              return {
+                content: `invalid output from ${fullName}: ${blocks.error.message}`,
+                isError: true,
+                meta,
+              };
+            }
+            // A failed call is not matched against the success schema.
+            // The tool has already run; the model still needs the error.
+            if (
+              result.isError !== true &&
+              tool.outputSchema !== undefined &&
+              result.structuredContent !== undefined
+            ) {
+              const structured = tool.outputSchema.safeParse(
+                result.structuredContent,
+              );
+              if (!structured.success) {
+                return {
+                  content: `invalid output from ${fullName}: ${structured.error.message}`,
+                  isError: true,
+                  meta,
+                };
+              }
+            }
+            return {
+              content: mcpResultToMultimodal(result),
+              ...(result.isError === true ? { isError: true } : {}),
+              meta,
+            };
           } catch (err) {
             return {
               content: `mcp error (${fullName}): ${

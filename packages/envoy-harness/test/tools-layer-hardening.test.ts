@@ -22,6 +22,7 @@ import {
 } from "../src/cli/run/register-builtin-tools.js";
 import { registerMcpTools } from "../src/mcp/bridge.js";
 import type { McpClient, McpClientRegistry, McpTool } from "../src/mcp/types.js";
+import { textToolOutput } from "../src/tools/contract.js";
 
 describe("CODING_BUILTIN_TOOLS", () => {
   it("excludes browser and mobile tool names", () => {
@@ -117,6 +118,7 @@ describe("withExposure helper", () => {
         name: "web_search",
         description: "x",
         parameters: z.object({}),
+        output: textToolOutput,
         async execute() {
           return { content: "ok" };
         },

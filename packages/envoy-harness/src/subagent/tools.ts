@@ -31,6 +31,7 @@ import {
   DEADLINE_UNKNOWN_WARNING,
   deadlineEnforcementForInput,
 } from "./deadline.js";
+import { taskToolOutput } from "../tools/contract.js";
 
 const TaskItemSchema = z.object({
   objective: z.string().min(1).describe("What this child should do."),
@@ -423,6 +424,7 @@ export function makeTaskTool(
       "(anti-mitosis — debit local Energy instead of minting a child goal). " +
       VERDICT_IS_PREDICTION,
     parameters: TaskInputSchema,
+    output: taskToolOutput,
     isConcurrencySafe: () => true,
     async execute(args, ctx) {
       if (args.background_mode !== undefined && args.run_in_background !== true) {

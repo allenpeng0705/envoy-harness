@@ -39,6 +39,7 @@ import {
   isCredentialPathDenied,
 } from "../../sandbox/credential-deny.js";
 import type { Tool } from "../types.js";
+import { textToolOutput } from "../contract.js";
 
 /**
  * The edit tool. Three required parameters:
@@ -71,6 +72,7 @@ export const editTool: Tool<
       .optional()
       .describe("Edit mode; default is 'replace'"),
   }),
+  output: textToolOutput,
   async execute({ path: filePath, oldText, newText, mode }, ctx) {
     const resolved = path.isAbsolute(filePath)
       ? filePath

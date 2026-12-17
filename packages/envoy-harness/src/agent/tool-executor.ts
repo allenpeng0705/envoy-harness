@@ -9,6 +9,7 @@
  *    replace the args.
  * 3. Validate args against the tool's zod schema.
  * 4. Execute the tool. Catch errors → `isError: true`.
+ *    Then check a successful `content` against `tool.output`.
  * 5. Emit `tool_call` + `tool_result` trace events.
  * 6. Fire `PostToolUse` hook; honor `modify`.
  * 7. Append the `tool_result` to the session.
@@ -37,6 +38,7 @@
 import type { HookDecision } from "../hooks/index.js";
 import type { Session } from "../session.js";
 import type { ContentBlock, ToolRegistry } from "../tools/index.js";
+import { acceptToolResult } from "../tools/contract.js";
 import type {
   AskForApproval,
   AskHandler,
@@ -936,6 +938,20 @@ export class ToolExecutor {
     } catch (err) {
       resultContent = `tool execution error: ${(err as Error).message}`;
       isError = true;
+    }
+
+    // Output contract. Input was checked before execute; this is the
+    // matching check on the way out. A mismatch becomes an error result
+    // for the model. The tool has already run, so this does not undo it.
+    {
+      const checked = acceptToolResult(registeredTool, {
+        content: resultContent,
+        ...(isError ? { isError: true } : {}),
+        ...(resultMeta !== undefined ? { meta: resultMeta } : {}),
+      });
+      resultContent = checked.content;
+      isError = checked.isError === true;
+      if (checked.meta !== undefined) resultMeta = checked.meta;
     }
 
     // F9.4: emit tool_result (after execution, before

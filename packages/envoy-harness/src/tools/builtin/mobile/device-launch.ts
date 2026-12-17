@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Tool } from "../../types.js";
 import { runHostCommand } from "./exec.js";
 import { requireMobileAccess } from "./gate.js";
+import { textToolOutput } from "../../contract.js";
 
 const params = z.object({
   platform: z.enum(["ios", "android"]),
@@ -24,6 +25,7 @@ export const deviceLaunchTool: Tool<typeof params> = {
     "Launch an installed app: iOS via `simctl launch <udid> <bundleId>`, " +
     "Android via `adb shell am start` / monkey for package-only.",
   parameters: params,
+  output: textToolOutput,
   async execute(args, ctx) {
     const denied = requireMobileAccess(ctx);
     if (denied) return denied;

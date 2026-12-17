@@ -38,6 +38,7 @@ import {
   type TraceEvent,
 } from "@envoymesh/envoy-harness";
 import { ToolRegistry } from "@envoymesh/envoy-harness";
+import { textToolOutput } from "../src/tools/contract.js";
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -149,6 +150,7 @@ describe("agent_start event", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ s: z.string() }),
+      output: textToolOutput,
       async execute({ s }) {
         return { content: s };
       },
@@ -186,6 +188,7 @@ describe("model_response event", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ s: z.string() }),
+      output: textToolOutput,
       async execute({ s }) {
         return { content: s };
       },
@@ -224,6 +227,7 @@ describe("tool_call + tool_result events", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ s: z.string() }),
+      output: textToolOutput,
       async execute({ s }) {
         return { content: s };
       },
@@ -262,6 +266,7 @@ describe("tool_call + tool_result events", () => {
       name: "fail",
       description: "always fails",
       parameters: z.object({}),
+      output: textToolOutput,
       async execute() {
         return { content: "boom", isError: true };
       },
@@ -288,6 +293,7 @@ describe("tool_call + tool_result events", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ s: z.string() }),
+      output: textToolOutput,
       async execute({ s }) {
         return { content: s };
       },
@@ -347,6 +353,7 @@ describe("agent_end event", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ s: z.string() }),
+      output: textToolOutput,
       async execute({ s }) {
         return { content: s };
       },
@@ -414,6 +421,7 @@ describe("full event sequence", () => {
       name: "echo",
       description: "echo",
       parameters: z.object({ s: z.string() }),
+      output: textToolOutput,
       async execute({ s }) {
         return { content: s };
       },

@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import type { Tool } from "../tools/types.js";
 import type { TurnHints } from "./turn-hints.js";
+import { textToolOutput } from "../tools/contract.js";
 
 export interface MakeSuggestFollowUpsToolOptions {
   record: (hints: TurnHints) => void;
@@ -40,6 +41,7 @@ export function makeSuggestFollowUpsTool(
         .optional()
         .describe("Work intentionally left for later with a reason."),
     }),
+    output: textToolOutput,
     async execute(args) {
       const partial: TurnHints = {};
       if (args.followUps !== undefined && args.followUps.length > 0) {
