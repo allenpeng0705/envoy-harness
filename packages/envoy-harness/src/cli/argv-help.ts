@@ -24,7 +24,7 @@ export function formatHelp(version: string): string {
     "  --permission-preset <p> safe | ask-all | approve-all | mobile | webdev  (mobile: device_*; webdev: browser_* + Vite/Next caches)",
     "  --approval <mode>      unless-trusted | on-request | granular | never (wires PreToolUse asks)",
     "  --model <id>           LLM model identifier",
-    "  --provider <name>      LLM provider (openai, anthropic, deepseek, ollama, …)",
+    "  --provider <name>      LLM provider (openai, anthropic, deepseek, ollama, strata, …)",
     "  --base-url <url>       override provider API base (OpenAI-/Anthropic-compatible)",
     "  --cwd <path>           override working directory",
     "  --max-turns <n>        agent loop iteration cap per phase (default 50 one-shot / 200 REPL+ACP)",

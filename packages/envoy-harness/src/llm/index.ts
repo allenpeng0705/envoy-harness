@@ -83,7 +83,7 @@ export type { CompleteInput, ModelAdapter, ModelResponse } from "../model.js";
 export interface ProviderConfig {
   /**
    * The provider name. One of: `"openai"`, `"anthropic"`,
-   * `"deepseek"`, `"ollama"`. Case-insensitive.
+   * `"deepseek"`, `"ollama"`, `"strata"`. Case-insensitive.
    */
   provider: string;
   /**
@@ -123,6 +123,9 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<Record<string, string>> = {
   qwen: "qwen-plus",
   // Ollama: llama3.2 is the current small Meta default tag (llama3.1 remains pullable).
   ollama: "llama3.2",
+  // Strata: placeholder until the host passes the id `GET /v1/models` reported.
+  // `coder` is the pack family, not a served model id. EnvoyCoder always overrides it.
+  strata: "coder",
 };
 
 /** The list of supported provider names. Public so the CLI can validate. */
@@ -136,6 +139,7 @@ export const SUPPORTED_PROVIDERS = [
   "qwen",
   "dashscope",
   "ollama",
+  "strata",
 ] as const;
 export type SupportedProvider = (typeof SUPPORTED_PROVIDERS)[number];
 
@@ -154,6 +158,12 @@ export type SupportedProvider = (typeof SUPPORTED_PROVIDERS)[number];
  * `OLLAMA_BASE_URL`). A placeholder API key (`"ollama"`)
  * is passed because `OpenAIAdapter` requires a non-empty
  * key, but the request is unauthenticated.
+ *
+ * **`strata` is keyed:** OpenAI-compatible chat on
+ * `http://127.0.0.1:18795/v1` (override via `STRATA_BASE_URL`
+ * or `--base-url`). The key is `STRATA_API_KEY` — a real key,
+ * never the Ollama placeholder. That port is EnvoyCoder's
+ * loopback server, not EnvoyHome `:18794` or Mesh `:18792`.
  */
 export function createProviderAdapter(config: ProviderConfig): ModelAdapter {
   const env = config.env ?? process.env;
@@ -242,6 +252,18 @@ export function createProviderAdapter(config: ProviderConfig): ModelAdapter {
         baseUrl:
           pickBaseUrl(explicitBase, env, "OLLAMA_BASE_URL") ??
           "http://localhost:11434/v1",
+        ...(config.httpClient ? { httpClient: config.httpClient } : {}),
+      });
+    }
+    case "strata": {
+      const apiKey = requireEnv(env, "STRATA_API_KEY");
+      const baseUrl =
+        pickBaseUrl(explicitBase, env, "STRATA_BASE_URL") ??
+        "http://127.0.0.1:18795/v1";
+      return new OpenAIAdapter({
+        apiKey,
+        model: config.model ?? DEFAULT_PROVIDER_MODELS["strata"]!,
+        baseUrl,
         ...(config.httpClient ? { httpClient: config.httpClient } : {}),
       });
     }

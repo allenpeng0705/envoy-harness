@@ -189,6 +189,15 @@ describe("createProviderAdapter — ollama", () => {
   });
 });
 
+describe("createProviderAdapter — strata", () => {
+  it("requires STRATA_API_KEY and does not accept the ollama placeholder path", () => {
+    expect(() => createProviderAdapter({ provider: "strata", env: {} })).toThrow(/STRATA_API_KEY/);
+    expect(() =>
+      createProviderAdapter({ provider: "strata", env: { STRATA_API_KEY: "secret" } }),
+    ).not.toThrow();
+  });
+});
+
 describe("createProviderAdapter — errors + overrides", () => {
   it("throws on unknown provider with a helpful message", () => {
     expect(() =>
@@ -486,6 +495,7 @@ describe("public API surface", () => {
       "qwen",
       "dashscope",
       "ollama",
+      "strata",
     ]);
   });
 });

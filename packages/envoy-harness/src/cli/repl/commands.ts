@@ -104,7 +104,7 @@ const modelCommand: ReplCommand = {
 const providerCommand: ReplCommand = {
   name: "/provider",
   description:
-    "swap the model provider (openai | anthropic | deepseek | ollama) [model] [base-url]",
+    "swap the model provider (openai | anthropic | deepseek | ollama | strata) [model] [base-url]",
   handler(args, ctx) {
     if (args.length === 0) {
       ctx.stdout.write("usage: /provider <name> [model-id] [base-url]\n");
