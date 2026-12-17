@@ -31,7 +31,7 @@ const sumTool: Tool<z.ZodObject<{ a: z.ZodNumber; b: z.ZodNumber }>> = {
   name: "sum",
   description: "Add two numbers.",
   parameters: z.object({ a: z.number(), b: z.number() }),
-  output: textToolOutput,
+  output: z.number(),
   async execute({ a, b }) {
     return { content: a + b };
   },

@@ -196,6 +196,17 @@ describe("jsonSchemaToZod", () => {
     expect((type.shape.e as z.ZodOptional<z.ZodEnum<[string, ...string[]]>>).unwrap()).toBeInstanceOf(z.ZodEnum);
     expect(schema.safeParse({ s: "ok" }).success).toBe(true);
     expect(schema.safeParse({}).success).toBe(false);
+    expect(schema.safeParse({ s: "ok", extra: true }).data).toMatchObject({
+      s: "ok",
+      extra: true,
+    });
+    const closed = jsonSchemaToZod({
+      type: "object",
+      properties: { s: { type: "string" } },
+      required: ["s"],
+      additionalProperties: false,
+    });
+    expect(closed.safeParse({ s: "ok", extra: true }).success).toBe(false);
   });
 
   it("falls back to unknown for exotic shapes", () => {

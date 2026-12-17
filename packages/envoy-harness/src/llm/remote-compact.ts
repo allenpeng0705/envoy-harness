@@ -7,8 +7,8 @@
 
 import type { Message, ModelAdapter } from "../model.js";
 import {
+  modelVisibleToolText,
   multimodalToolContentToText,
-  normalizeToolResultContent,
 } from "../tools/multimodal.js";
 
 const REMOTE_COMPACT_SYSTEM =
@@ -31,7 +31,7 @@ export async function remoteCompactViaComplete(
           }
           if (b.type === "tool_result") {
             const flat = multimodalToolContentToText(
-              normalizeToolResultContent(b.content),
+              modelVisibleToolText(b.content, b.isError),
             );
             return `[tool_result ${flat.slice(0, 500)}]`;
           }

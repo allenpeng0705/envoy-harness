@@ -285,6 +285,26 @@ describe("messagesToAnthropic", () => {
     ]);
   });
 
+  it("marks a failed tool result on the wire and prefixes the text", () => {
+    const msg: Message = {
+      role: "tool",
+      content: [{ type: "tool_result", toolCallId: "t1", content: "disk full", isError: true }],
+    };
+    expect(messagesToAnthropic([msg])).toEqual([
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "t1",
+            content: "Error: disk full",
+            is_error: true,
+          },
+        ],
+      },
+    ]);
+  });
+
   it("emits a tool message as user with tool_result block", () => {
     expect(
       messagesToAnthropic([toolResult("t1", "file1\nfile2")]),

@@ -363,6 +363,13 @@ describe("messagesToOpenAI", () => {
     ]);
   });
 
+  it("prefixes a failed tool result so the model can see the error", () => {
+    const msgs = messagesToOpenAI([toolResult("c1", "disk full", true)]);
+    expect(msgs).toEqual([
+      { role: "tool", tool_call_id: "c1", content: "Error: disk full" },
+    ]);
+  });
+
   it("emits tool result with string content as-is", () => {
     const msgs = messagesToOpenAI([toolResult("c1", "hello")]);
     expect(msgs).toEqual([

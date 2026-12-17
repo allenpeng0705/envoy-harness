@@ -38,7 +38,7 @@
 import type { HookDecision } from "../hooks/index.js";
 import type { Session } from "../session.js";
 import type { ContentBlock, ToolRegistry } from "../tools/index.js";
-import { acceptToolResult } from "../tools/contract.js";
+import { acceptToolResult, relaxOptionalNulls, toolFailureMessage } from "../tools/contract.js";
 import type {
   AskForApproval,
   AskHandler,
@@ -845,23 +845,23 @@ export class ToolExecutor {
 
     // Arg validation. Re-runs for the `modify` case
     // (the host may have given us a different shape).
-    const parsed = registeredTool.parameters.safeParse(call.args);
+    const parsed = registeredTool.parameters.safeParse(
+      relaxOptionalNulls(call.args, registeredTool.parameters),
+    );
     if (!parsed.success) {
-      commit(
-        call.id,
+      const message = toolFailureMessage(
         `invalid arguments: ${parsed.error.message}`,
-        true,
+        "invalid_arguments",
       );
+      const meta = { failure: { code: "invalid_arguments" as const, ran: false } };
+      commit(call.id, message, true);
       this.ctx.emit({
         kind: "tool_result",
         ts: new Date().toISOString(),
         iteration,
         callId: call.id,
         toolName: call.name,
-        result: {
-          content: `invalid arguments: ${parsed.error.message}`,
-          isError: true,
-        },
+        result: { content: message, isError: true, meta },
         durationMs: 0,
       });
       return;

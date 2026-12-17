@@ -25,12 +25,14 @@ export type {
   Tool,
   ToolCall,
   ToolContext,
+  ToolFailureCode,
   ToolResult,
   ToolResultMeta,
 } from "./types.js";
 
 export {
   acceptToolResult,
+  toolFailureMessage,
   calculatorToolOutput,
   globToolOutput,
   grepToolOutput,
@@ -49,6 +51,7 @@ export {
 export {
   isMultimodalToolContent,
   multimodalToolContentToText,
+  modelVisibleToolText,
   normalizeToolResultContent,
   type MultimodalToolContent,
   type ToolImageContent,

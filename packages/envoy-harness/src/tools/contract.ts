@@ -16,10 +16,118 @@ import { z } from "zod";
 
 import { VerdictSchema } from "../types.js";
 import { isMultimodalToolContent } from "./multimodal.js";
-import type { ToolResult } from "./types.js";
+import type { ToolFailureCode, ToolResult, ToolResultMeta } from "./types.js";
 
 /** Prose or a JSON document already encoded as text. */
 export const textToolOutput = z.string();
+
+function coreSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
+  let current = schema;
+  for (;;) {
+    if (
+      current instanceof z.ZodOptional ||
+      current instanceof z.ZodDefault ||
+      current instanceof z.ZodNullable
+    ) {
+      current = current._def.innerType;
+      continue;
+    }
+    if (current instanceof z.ZodEffects) {
+      current = current._def.schema;
+      continue;
+    }
+    return current;
+  }
+}
+
+/** True when the schema's own type accepts JSON null (nullable, null, unknown). */
+function acceptsNull(schema: z.ZodTypeAny): boolean {
+  let current = schema;
+  for (;;) {
+    if (current instanceof z.ZodNullable || current instanceof z.ZodNull) return true;
+    if (current instanceof z.ZodAny || current instanceof z.ZodUnknown) return true;
+    if (current instanceof z.ZodLiteral) return current.value === null;
+    if (current instanceof z.ZodOptional || current instanceof z.ZodDefault) {
+      current = current._def.innerType;
+      continue;
+    }
+    if (current instanceof z.ZodEffects) {
+      current = current._def.schema;
+      continue;
+    }
+    if (current instanceof z.ZodUnion || current instanceof z.ZodDiscriminatedUnion) {
+      return current.options.some((option: z.ZodTypeAny) => acceptsNull(option));
+    }
+    return false;
+  }
+}
+
+/**
+ * An optional field sent as null was left unset. A nullable field keeps
+ * null, because that is a real value (an empty hover, for example).
+ */
+function nullIsOmission(schema: z.ZodTypeAny): boolean {
+  let optional = false;
+  let current = schema;
+  for (;;) {
+    if (current instanceof z.ZodOptional || current instanceof z.ZodDefault) {
+      optional = true;
+      current = current._def.innerType;
+      continue;
+    }
+    if (current instanceof z.ZodEffects) {
+      current = current._def.schema;
+      continue;
+    }
+    return optional && !acceptsNull(current);
+  }
+}
+
+/**
+ * Copy `value` with optional nulls removed, so `.optional()` accepts the
+ * null a model sends for an unused field. Required nulls stay and fail.
+ * Callers keep the original value when the check passes.
+ */
+export function relaxOptionalNulls(value: unknown, schema: z.ZodTypeAny): unknown {
+  if (value === null || value === undefined) return value;
+  const core = coreSchema(schema);
+  if (core instanceof z.ZodUnion || core instanceof z.ZodDiscriminatedUnion) {
+    if (typeof value === "object") {
+      for (const option of core.options as z.ZodTypeAny[]) {
+        const relaxed = relaxOptionalNulls(value, option);
+        if (option.safeParse(relaxed).success) return relaxed;
+      }
+    }
+    return value;
+  }
+  if (Array.isArray(value) && core instanceof z.ZodArray) {
+    return value.map((item) => relaxOptionalNulls(item, core.element));
+  }
+  if (value !== null && typeof value === "object" && !Array.isArray(value) && core instanceof z.ZodObject) {
+    const shape = core.shape as Record<string, z.ZodTypeAny>;
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      const field = shape[key];
+      if (!field) {
+        out[key] = child;
+        continue;
+      }
+      if (child === null && nullIsOmission(field)) continue;
+      out[key] = relaxOptionalNulls(child, field);
+    }
+    return out;
+  }
+  if (value !== null && typeof value === "object" && !Array.isArray(value) && core instanceof z.ZodRecord) {
+    const valueType = core._def.valueType as z.ZodTypeAny;
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      if (child === null && nullIsOmission(valueType)) continue;
+      out[key] = relaxOptionalNulls(child, valueType);
+    }
+    return out;
+  }
+  return value;
+}
 
 /** Screenshot / MCP image payload the model can see. */
 export const multimodalToolOutput = z.object({
@@ -49,7 +157,7 @@ export function jsonTextOutput(shape: z.ZodTypeAny): z.ZodType<string> {
       });
       return;
     }
-    const result = shape.safeParse(parsed);
+    const result = shape.safeParse(relaxOptionalNulls(parsed, shape));
     if (!result.success) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -240,6 +348,32 @@ export const mcpContentBlocks = z
     });
   });
 
+const ALREADY_RAN =
+  "The tool already ran; check that it did not already take effect before calling it again.";
+
+/**
+ * One sentence the model can read. OpenAI has no error flag on a tool
+ * message, so the text itself has to say the call failed. A second pass
+ * does not stack the prefix or the "already ran" warning.
+ */
+export function toolFailureMessage(message: string, code: ToolFailureCode): string {
+  let body = message.trim();
+  if (body.startsWith("Error:")) body = body.slice("Error:".length).trim();
+  if (code === "invalid_output" && !body.includes("already ran")) {
+    const gap = /[.!?]$/.test(body) ? " " : ". ";
+    body = `${body}${gap}${ALREADY_RAN}`;
+  }
+  return `Error: ${body}`;
+}
+
+function withFailure(
+  meta: ToolResultMeta | undefined,
+  code: ToolFailureCode,
+  ran: boolean,
+): ToolResultMeta {
+  return { ...meta, failure: meta?.failure ?? { code, ran } };
+}
+
 function errorContentOk(content: unknown): boolean {
   if (typeof content === "string") return true;
   if (isMultimodalToolContent(content)) return true;
@@ -257,23 +391,40 @@ export function acceptToolResult(
   result: ToolResult,
 ): ToolResult {
   if (result.isError === true) {
-    if (errorContentOk(result.content)) return result;
-    return {
-      content: `invalid error output from ${tool.name}`,
-      isError: true,
-      ...(result.meta !== undefined ? { meta: result.meta } : {}),
-    };
+    if (!errorContentOk(result.content)) {
+      return {
+        content: toolFailureMessage(`invalid error output from ${tool.name}`, "execution"),
+        isError: true,
+        meta: withFailure(result.meta, "execution", true),
+      };
+    }
+    const code = result.meta?.failure?.code;
+    if (
+      typeof result.content === "string" &&
+      (code === "invalid_arguments" || code === "invalid_output")
+    ) {
+      return {
+        ...result,
+        content: toolFailureMessage(result.content, code),
+      };
+    }
+    return result;
   }
-  const parsed = tool.output.safeParse(result.content);
+  const candidate =
+    typeof result.content === "string"
+      ? result.content
+      : relaxOptionalNulls(result.content, tool.output);
+  const parsed = tool.output.safeParse(candidate);
   if (parsed.success) return result;
+  const issues = parsed.error.issues
+    .map((issue) => {
+      const path = issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
+      return `${path}${issue.message}`;
+    })
+    .join("; ");
   return {
-    content: `invalid output from ${tool.name}: ${parsed.error.issues
-      .map((issue) => {
-        const path = issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
-        return `${path}${issue.message}`;
-      })
-      .join("; ")}`,
+    content: toolFailureMessage(`invalid output from ${tool.name}: ${issues}`, "invalid_output"),
     isError: true,
-    ...(result.meta !== undefined ? { meta: result.meta } : {}),
+    meta: withFailure(result.meta, "invalid_output", true),
   };
 }

@@ -55,7 +55,7 @@ import {
   type HttpClient,
   type HttpResponse,
 } from "./http.js";
-import { normalizeToolResultContent } from "../tools/multimodal.js";
+import { modelVisibleToolText } from "../tools/multimodal.js";
 import type { ContentBlock, Message, Tool } from "../tools/types.js";
 import type {
   CompleteInput,
@@ -126,6 +126,8 @@ interface AnthropicToolResultBlock {
   type: "tool_result";
   tool_use_id: string;
   content: AnthropicToolResultContent;
+  /** Set only on failure. Anthropic treats a missing flag as success. */
+  is_error?: boolean;
 }
 
 /** A user content block (text or tool result) — used when a
@@ -456,15 +458,19 @@ function collectToolResults(
       out.push({
         type: "tool_result",
         tool_use_id: idMap?.get(b.toolCallId) ?? b.toolCallId,
-        content: anthropicToolResultContent(b.content),
+        content: anthropicToolResultContent(b.content, b.isError),
+        ...(b.isError ? { is_error: true } : {}),
       });
     }
   }
   return out;
 }
 
-function anthropicToolResultContent(content: unknown): AnthropicToolResultContent {
-  const normalized = normalizeToolResultContent(content);
+function anthropicToolResultContent(
+  content: unknown,
+  isError: boolean,
+): AnthropicToolResultContent {
+  const normalized = modelVisibleToolText(content, isError);
   if (normalized.images.length === 0) return normalized.text;
   const blocks: Array<
     | { type: "text"; text: string }

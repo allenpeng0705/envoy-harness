@@ -81,16 +81,28 @@ export interface ToolResultMeta {
     server: string;
     tool?: string;
   };
+  /**
+   * Why this result is an error, for the host. The model reads `content`.
+   * `ran: false` means the body never started, so the model may correct
+   * the call. `ran: true` means it may already have taken effect.
+   */
+  failure?: {
+    code: ToolFailureCode;
+    ran: boolean;
+  };
 }
+
+/** A tool failure the model can recover from. A broken runtime is not one of these. */
+export type ToolFailureCode = "invalid_arguments" | "invalid_output" | "execution";
 
 /**
  * The result of running a tool. `content` is the data the tool
  * produced; the agent serializes it into a tool result message
  * that the model can read on the next turn.
  *
- * `isError: true` means the tool ran but failed (e.g. ENOENT, bad
- * input). The result is still passed to the model so it can
- * recover (read another file, try a different command, etc.).
+ * `isError: true` is still passed to the model so it can recover.
+ * It does not always mean the body ran: `meta.failure.ran` says
+ * whether it did. The runtime does not call the tool again.
  */
 export interface ToolResult<T = unknown> {
   content: T;

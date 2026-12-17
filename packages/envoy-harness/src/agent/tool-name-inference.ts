@@ -5,6 +5,7 @@
  * module-size hard cap) and kept pure so it is directly unit-testable.
  */
 
+import { relaxOptionalNulls } from "../tools/contract.js";
 import type { ToolRegistry } from "../tools/index.js";
 
 /**
@@ -33,7 +34,7 @@ export function inferToolNameFromArgs(
   let match: string | undefined;
   let count = 0;
   for (const t of tools.list()) {
-    const parsed = t.parameters.safeParse(args);
+    const parsed = t.parameters.safeParse(relaxOptionalNulls(args, t.parameters));
     // Require the schema to actually consume at least one argument key:
     // an all-optional schema (e.g. `suggest_follow_ups`) matches ANY
     // object after zod strips unknown keys, which would make inference

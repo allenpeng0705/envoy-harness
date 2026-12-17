@@ -138,6 +138,7 @@ export {
   DuplicateToolError,
   ToolRegistry,
   acceptToolResult,
+  toolFailureMessage,
   jsonObjectOutput,
   jsonTextOutput,
   multimodalToolOutput,
@@ -148,6 +149,7 @@ export {
   type Tool,
   type ToolCall,
   type ToolContext,
+  type ToolFailureCode,
   type ToolResult,
 } from "./tools/index.js";
 

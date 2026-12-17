@@ -413,7 +413,10 @@ export function jsonSchemaToZod(schema: Record<string, unknown>): z.ZodTypeAny {
       const prop = jsonSchemaToZod(propSchema);
       shape[key] = required.has(key) ? prop : prop.optional();
     }
-    return z.object(shape);
+    // JSON Schema allows unknown keys unless additionalProperties is false.
+    // A plain z.object() would drop them before the server sees the call.
+    const object = z.object(shape);
+    return schema["additionalProperties"] === false ? object.strict() : object.passthrough();
   }
   if (type === "string") {
     if (Array.isArray(schema["enum"]) && schema["enum"].length > 0) {

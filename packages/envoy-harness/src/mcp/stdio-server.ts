@@ -10,7 +10,7 @@ import type { Readable, Writable } from "node:stream";
 
 import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolContext } from "../tools/types.js";
-import { acceptToolResult } from "../tools/contract.js";
+import { acceptToolResult, relaxOptionalNulls } from "../tools/contract.js";
 import { zodToJsonSchema } from "../llm/http.js";
 import { encodeFrame, FrameDecoder } from "../protocol/framing.js";
 import type { JsonRpcMessage } from "../protocol/types.js";
@@ -86,7 +86,9 @@ export async function runStdioMcpServer(
           if (tool === undefined) {
             throw new Error(`unknown tool: ${p.name}`);
           }
-          const parsed = tool.parameters.safeParse(p.arguments ?? {});
+          const parsed = tool.parameters.safeParse(
+            relaxOptionalNulls(p.arguments ?? {}, tool.parameters),
+          );
           if (!parsed.success) {
             throw new Error(parsed.error.message);
           }

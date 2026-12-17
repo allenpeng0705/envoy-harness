@@ -44,6 +44,20 @@ export function multimodalToolContentToText(
   return body.length > 0 ? `${body}\n${notes.join("\n")}` : notes.join("\n");
 }
 
+/**
+ * Text the model should read. A failed call is prefixed so a provider
+ * with no error flag still cannot treat the body as a successful result.
+ */
+export function modelVisibleToolText(
+  content: unknown,
+  isError: boolean,
+): { text: string; images: ReadonlyArray<ToolImageContent> } {
+  const normalized = normalizeToolResultContent(content);
+  if (!isError || normalized.text.startsWith("Error:")) return normalized;
+  const text = normalized.text.length > 0 ? `Error: ${normalized.text}` : "Error: tool failed";
+  return { text, images: normalized.images };
+}
+
 /** Normalize tool_result.content for LLM adapters. */
 export function normalizeToolResultContent(content: unknown): {
   text: string;

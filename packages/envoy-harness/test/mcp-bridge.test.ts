@@ -105,6 +105,147 @@ describe("registerMcpTools", () => {
     expect(out.content).toEqual({ text: "overflow", images: [] });
   });
 
+  it("keeps structured content that matches the success schema", async () => {
+    const registry = new DefaultMcpClientRegistry();
+    registry.register({
+      serverName: "calc",
+      async listTools() {
+        return [
+          {
+            name: "add",
+            description: "Add",
+            inputSchema: z.object({}),
+            outputSchema: z.object({ result: z.number() }),
+          },
+        ];
+      },
+      async callTool() {
+        return {
+          content: [{ type: "text" as const, text: "3" }],
+          structuredContent: { result: 3 },
+        };
+      },
+      async close() {},
+    });
+    const tools = new ToolRegistry();
+    await registerMcpTools(tools, registry);
+    const out = await tools.get("mcp__calc__add")!.execute(
+      {},
+      { cwd: "/tmp", session: { id: "s" } as never, abortSignal: new AbortController().signal },
+    );
+    expect(out.isError).toBeUndefined();
+    expect(out.content).toEqual({ text: "3", images: [] });
+  });
+
+  it("accepts null for an optional structured field and rejects null for a required one", async () => {
+    const registry = new DefaultMcpClientRegistry();
+    registry.register({
+      serverName: "calc",
+      async listTools() {
+        return [
+          {
+            name: "add",
+            description: "Add",
+            inputSchema: z.object({}),
+            outputSchema: z.object({
+              result: z.number(),
+              note: z.string().optional(),
+            }),
+          },
+        ];
+      },
+      async callTool(_name, args) {
+        if (args.kind === "bad") {
+          return {
+            content: [{ type: "text" as const, text: "bad" }],
+            structuredContent: { result: null, note: "x" },
+          };
+        }
+        return {
+          content: [{ type: "text" as const, text: "3" }],
+          structuredContent: { result: 3, note: null },
+        };
+      },
+      async close() {},
+    });
+    const tools = new ToolRegistry();
+    await registerMcpTools(tools, registry);
+    const ctx = {
+      cwd: "/tmp",
+      session: { id: "s" } as never,
+      abortSignal: new AbortController().signal,
+    };
+    const good = await tools.get("mcp__calc__add")!.execute({}, ctx);
+    expect(good.isError).toBeUndefined();
+    expect(good.content).toEqual({ text: "3", images: [] });
+    const bad = await tools.get("mcp__calc__add")!.execute({ kind: "bad" }, ctx);
+    expect(bad.isError).toBe(true);
+    expect(String(bad.content)).toMatch(/result/);
+  });
+
+  it("turns a success whose structured content misses the schema into an error", async () => {
+    const registry = new DefaultMcpClientRegistry();
+    registry.register({
+      serverName: "calc",
+      async listTools() {
+        return [
+          {
+            name: "add",
+            description: "Add",
+            inputSchema: z.object({}),
+            outputSchema: z.object({ result: z.number() }),
+          },
+        ];
+      },
+      async callTool() {
+        return {
+          content: [{ type: "text" as const, text: "nope" }],
+          structuredContent: { result: "nope" },
+        };
+      },
+      async close() {},
+    });
+    const tools = new ToolRegistry();
+    await registerMcpTools(tools, registry);
+    const out = await tools.get("mcp__calc__add")!.execute(
+      {},
+      { cwd: "/tmp", session: { id: "s" } as never, abortSignal: new AbortController().signal },
+    );
+    expect(out.isError).toBe(true);
+    expect(String(out.content)).toMatch(/^Error: invalid output from mcp__calc__add/);
+    expect(String(out.content)).toMatch(/already ran/);
+    expect(out.meta?.failure).toEqual({ code: "invalid_output", ran: true });
+  });
+
+  it("rejects a text block that has no text", async () => {
+    const registry = new DefaultMcpClientRegistry();
+    registry.register({
+      serverName: "calc",
+      async listTools() {
+        return [
+          {
+            name: "add",
+            description: "Add",
+            inputSchema: z.object({}),
+          },
+        ];
+      },
+      async callTool() {
+        return { content: [{ type: "text" as const }] };
+      },
+      async close() {},
+    });
+    const tools = new ToolRegistry();
+    await registerMcpTools(tools, registry);
+    const out = await tools.get("mcp__calc__add")!.execute(
+      {},
+      { cwd: "/tmp", session: { id: "s" } as never, abortSignal: new AbortController().signal },
+    );
+    expect(out.isError).toBe(true);
+    expect(String(out.content)).toMatch(/^Error: invalid output from mcp__calc__add/);
+    expect(String(out.content)).toMatch(/text block requires text/);
+  });
+
   it("maps client errors to isError results", async () => {
     const registry = new DefaultMcpClientRegistry();
     registry.register(

@@ -23,7 +23,12 @@ import {
 } from "../tools/multimodal.js";
 import { withExposure } from "../tools/deferred.js";
 import type { Tool, ToolResult } from "../tools/types.js";
-import { mcpContentBlocks, multimodalToolOutput } from "../tools/contract.js";
+import {
+  mcpContentBlocks,
+  multimodalToolOutput,
+  relaxOptionalNulls,
+  toolFailureMessage,
+} from "../tools/contract.js";
 import {
   mcpToolName,
   parseMcpToolName,
@@ -127,9 +132,12 @@ export async function registerMcpTools(
             const blocks = mcpContentBlocks.safeParse(result.content);
             if (!blocks.success) {
               return {
-                content: `invalid output from ${fullName}: ${blocks.error.message}`,
+                content: toolFailureMessage(
+                  `invalid output from ${fullName}: ${blocks.error.message}`,
+                  "invalid_output",
+                ),
                 isError: true,
-                meta,
+                meta: { ...meta, failure: { code: "invalid_output", ran: true } },
               };
             }
             // A failed call is not matched against the success schema.
@@ -140,13 +148,16 @@ export async function registerMcpTools(
               result.structuredContent !== undefined
             ) {
               const structured = tool.outputSchema.safeParse(
-                result.structuredContent,
+                relaxOptionalNulls(result.structuredContent, tool.outputSchema),
               );
               if (!structured.success) {
                 return {
-                  content: `invalid output from ${fullName}: ${structured.error.message}`,
+                  content: toolFailureMessage(
+                    `invalid output from ${fullName}: ${structured.error.message}`,
+                    "invalid_output",
+                  ),
                   isError: true,
-                  meta,
+                  meta: { ...meta, failure: { code: "invalid_output", ran: true } },
                 };
               }
             }

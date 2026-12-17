@@ -21,8 +21,8 @@
  */
 
 import {
+  modelVisibleToolText,
   multimodalToolContentToText,
-  normalizeToolResultContent,
 } from "../tools/multimodal.js";
 import type { ContentBlock, Message, Tool } from "../tools/index.js";
 
@@ -480,7 +480,7 @@ export function messagesToOpenAI(messages: ReadonlyArray<Message>): OpenAIMessag
       const visionParts: OpenAIUserContentPart[] = [];
       for (const b of m.content) {
         if (b.type === "tool_result") {
-          const normalized = normalizeToolResultContent(b.content);
+          const normalized = modelVisibleToolText(b.content, b.isError);
           out.push({
             role: "tool",
             tool_call_id: lastWireIdByOriginal.get(b.toolCallId) ?? b.toolCallId,
