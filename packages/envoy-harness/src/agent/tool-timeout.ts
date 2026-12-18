@@ -119,10 +119,14 @@ export async function runWithToolTimeout<T>(options: {
     options.signal.addEventListener("abort", onOuterAbort, { once: true });
   }
 
-  const timer = setTimer(() => {
-    deadlineFired = true;
-    derived.abort(new ToolTimeoutError(budget));
-  }, budget);
+  let deadlineHandle: unknown;
+  const deadlineReached = new Promise<void>((resolve) => {
+    deadlineHandle = setTimer(() => {
+      deadlineFired = true;
+      derived.abort(new ToolTimeoutError(budget));
+      resolve();
+    }, budget);
+  });
 
   const bodyPromise = (async () => {
     try {
@@ -132,22 +136,36 @@ export async function runWithToolTimeout<T>(options: {
     }
   })();
 
-  // Race against the grace window only (the deadline already aborted the
-  // derived signal). A tool that honours it settles promptly.
   let graceHandle: unknown;
-  const gracePromise = new Promise<"grace">((resolve) => {
-    graceHandle = setTimer(() => resolve("grace"), graceMs);
-  });
 
   try {
-    const settled = await Promise.race([
-      bodyPromise.then((outcome) => ({ kind: "body" as const, outcome })),
-      gracePromise.then(() => ({ kind: "grace" as const })),
+    // Phase 1: finish under budget, or hit the wall-clock deadline.
+    const first = await Promise.race([
+      bodyPromise.then((outcome) => ({ phase: "body" as const, outcome })),
+      deadlineReached.then(() => ({ phase: "deadline" as const })),
     ]);
 
-    if (settled.kind === "grace") {
-      // Cooperative cancellation did not take. Report a timeout that is
-      // explicit about the uncertainty.
+    if (first.phase === "body") {
+      const { outcome } = first;
+      if (outcome.ok) {
+        return { result: outcome.value, timedOut: false, abandoned: false };
+      }
+      if (!deadlineFired) {
+        throw outcome.error;
+      }
+    }
+
+    // Phase 2: deadline fired — wait briefly for cooperative settle, then abandon.
+    const graceDone = new Promise<"grace">((resolve) => {
+      graceHandle = setTimer(() => resolve("grace"), graceMs);
+    });
+
+    const second = await Promise.race([
+      bodyPromise.then((outcome) => ({ kind: "settled" as const, outcome })),
+      graceDone.then(() => ({ kind: "grace" as const })),
+    ]);
+
+    if (second.kind === "grace") {
       return {
         result: options.onTimeout({ timeoutMs: budget, abandoned: true }),
         timedOut: true,
@@ -155,7 +173,7 @@ export async function runWithToolTimeout<T>(options: {
       };
     }
 
-    const { outcome } = settled;
+    const { outcome } = second;
     if (outcome.ok) {
       return { result: outcome.value, timedOut: false, abandoned: false };
     }
@@ -166,11 +184,9 @@ export async function runWithToolTimeout<T>(options: {
         abandoned: false,
       };
     }
-    // A genuine tool failure (or an outer abort) — rethrow so the caller's
-    // normal error handling applies.
     throw outcome.error;
   } finally {
-    clearTimer(timer);
+    clearTimer(deadlineHandle);
     clearTimer(graceHandle);
     options.signal.removeEventListener("abort", onOuterAbort);
   }

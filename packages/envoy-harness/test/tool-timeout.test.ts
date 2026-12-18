@@ -60,6 +60,29 @@ function createTimers() {
 }
 
 describe("runWithToolTimeout", () => {
+  it("allows a tool that runs longer than grace but within budget", async () => {
+    const timers = createTimers();
+    let release!: () => void;
+    const run = runWithToolTimeout({
+      timeoutMs: 10_000,
+      graceMs: 100,
+      signal: new AbortController().signal,
+      body: async () => {
+        await new Promise<void>((r) => {
+          release = r;
+        });
+        return "slow-ok";
+      },
+      onTimeout: () => "TIMEOUT",
+      setTimer: timers.setTimer,
+      clearTimer: timers.clearTimer,
+    });
+    await timers.advance(5_000);
+    release();
+    const outcome = await run;
+    expect(outcome).toEqual({ result: "slow-ok", timedOut: false, abandoned: false });
+  });
+
   it("returns a fast tool's result unchanged", async () => {
     const timers = createTimers();
     const outcome = await runWithToolTimeout({
@@ -118,8 +141,10 @@ describe("runWithToolTimeout", () => {
       clearTimer: timers.clearTimer,
     });
 
-    await timers.advance(1100);
-    const outcome = await run;
+    const outcomePromise = run;
+    await timers.advance(1000);
+    await timers.advance(100);
+    const outcome = await outcomePromise;
 
     expect(outcome.timedOut).toBe(true);
     expect(outcome.abandoned).toBe(true);
@@ -219,7 +244,7 @@ describe("runWithToolTimeout", () => {
       setTimer: () => 1,
       clearTimer,
     });
-    // Both the deadline timer and the grace timer are cleared.
+    // Deadline handle is always cleared; grace handle is cleared too (may be undefined).
     expect(clearTimer).toHaveBeenCalledTimes(2);
   });
 });
