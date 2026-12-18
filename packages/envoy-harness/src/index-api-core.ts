@@ -72,8 +72,10 @@ export { validateShellCommand } from "./permissions/shell.js";
 export {
   AUTO_RUN_SAFE_TOOLS,
   AUTO_RUN_WORKSPACE_MUTATION_TOOLS,
+  applyPatchPathsFromArgs,
   isAutoRunSafeBashCommand,
   isPathInsideWorkspace,
+  mutationPathsForTool,
   shouldAskUnderAutoRun,
   policyFromMode,
   readOnlyPolicyPreservingDomainRoots,

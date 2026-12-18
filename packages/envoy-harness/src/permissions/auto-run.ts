@@ -23,6 +23,11 @@ export const AUTO_RUN_SAFE_TOOLS: ReadonlySet<string> = new Set([
   "list_peers",
   "relay_status",
   "peers",
+  // Discovery / spilled-output reads — no mutation; Project change should not stop on these.
+  "glob",
+  "grep",
+  "spill_read",
+  "tool_search",
 ]);
 
 /** File-mutation tools whose path args can be checked against the workspace. */
@@ -117,6 +122,46 @@ function mutationPathFromArgs(args: unknown): string | undefined {
 }
 
 /**
+ * File paths targeted by an `apply_patch` call.
+ *
+ * The tool only takes `{ patch }` — paths live inside the patch text
+ * (`*** Update File:` / `*** Add File:` / unified `+++`). Mirrored from
+ * `tools/builtin/apply-patch.ts` parse headers so safe-only can auto-allow
+ * in-project patches the way write/edit already do.
+ */
+export function applyPatchPathsFromArgs(args: unknown): string[] {
+  if (args === null || typeof args !== "object") return [];
+  const patch = (args as { patch?: unknown }).patch;
+  if (typeof patch !== "string" || patch.trim() === "") return [];
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  for (const line of patch.replace(/\r\n/g, "\n").split("\n")) {
+    const update = /^\*\*\*\s+Update File:\s+(.+)$/.exec(line);
+    const addFile = /^\*\*\*\s+Add File:\s+(.+)$/.exec(line);
+    const unified = /^\+\+\+\s+(?:b\/)?(.+)$/.exec(line);
+    const raw = (update?.[1] ?? addFile?.[1] ?? unified?.[1] ?? "").trim();
+    if (!raw || raw === "/dev/null") continue;
+    if (seen.has(raw)) continue;
+    seen.add(raw);
+    paths.push(raw);
+  }
+  return paths;
+}
+
+/**
+ * Paths to check for a workspace-mutation tool. Empty means "cannot tell" → ask.
+ */
+export function mutationPathsForTool(
+  toolName: string,
+  args: unknown,
+): string[] {
+  const single = mutationPathFromArgs(args);
+  if (single !== undefined) return [single];
+  if (toolName === "apply_patch") return applyPatchPathsFromArgs(args);
+  return [];
+}
+
+/**
  * Whether the session should ASK for this tool call under the policy.
  * Returns `undefined` when the policy is not set (caller falls back to
  * its own shouldAsk).
@@ -145,16 +190,13 @@ export function shouldAskUnderAutoRun(
     // stop the turn for every in-project edit (matches EnvoyDev mode copy).
     if (AUTO_RUN_WORKSPACE_MUTATION_TOOLS.has(toolName)) {
       const workspaceRoot = options?.workspaceRoot?.trim();
-      const filePath = mutationPathFromArgs(args);
-      if (
-        workspaceRoot !== undefined &&
-        workspaceRoot !== "" &&
-        filePath !== undefined &&
-        isPathInsideWorkspace(filePath, workspaceRoot)
-      ) {
-        return false;
-      }
-      return true;
+      if (workspaceRoot === undefined || workspaceRoot === "") return true;
+      const paths = mutationPathsForTool(toolName, args);
+      // Fail closed: no parseable path, or any path outside the project → ask.
+      if (paths.length === 0) return true;
+      return !paths.every((filePath) =>
+        isPathInsideWorkspace(filePath, workspaceRoot),
+      );
     }
     return true;
   }

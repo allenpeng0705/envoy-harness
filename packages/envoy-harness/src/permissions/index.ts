@@ -5,8 +5,10 @@
 export {
   AUTO_RUN_SAFE_TOOLS,
   AUTO_RUN_WORKSPACE_MUTATION_TOOLS,
+  applyPatchPathsFromArgs,
   isAutoRunSafeBashCommand,
   isPathInsideWorkspace,
+  mutationPathsForTool,
   shouldAskUnderAutoRun,
   type AutoRunPolicy,
   type ShouldAskUnderAutoRunOptions,
