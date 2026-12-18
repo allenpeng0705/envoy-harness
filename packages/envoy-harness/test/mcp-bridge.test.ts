@@ -103,6 +103,7 @@ describe("registerMcpTools", () => {
     );
     expect(out.isError).toBe(true);
     expect(out.content).toEqual({ text: "overflow", images: [] });
+    expect(out.meta?.failure).toEqual({ code: "execution", ran: true });
   });
 
   it("keeps structured content that matches the success schema", async () => {
@@ -259,7 +260,9 @@ describe("registerMcpTools", () => {
       .get("mcp__github__broken")!
       .execute({}, { cwd: "/tmp", session: { id: "s" } as never, abortSignal: new AbortController().signal });
     expect(out.isError).toBe(true);
+    expect(String(out.content)).toMatch(/^Error: mcp error \(mcp__github__broken\):/);
     expect(String(out.content)).toContain("boom on broken");
+    expect(out.meta?.failure).toEqual({ code: "execution", ran: true });
   });
 
   it("isolates a failing server and still registers the others", async () => {

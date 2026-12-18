@@ -161,22 +161,29 @@ export async function registerMcpTools(
                 };
               }
             }
+            if (result.isError === true) {
+              return {
+                content: mcpResultToMultimodal(result),
+                isError: true,
+                meta: { ...meta, failure: { code: "execution", ran: true } },
+              };
+            }
             return {
               content: mcpResultToMultimodal(result),
-              ...(result.isError === true ? { isError: true } : {}),
               meta,
             };
           } catch (err) {
             return {
-              content: `mcp error (${fullName}): ${
-                err instanceof Error ? err.message : String(err)
-              }`,
+              content: toolFailureMessage(
+                `mcp error (${fullName}): ${
+                  err instanceof Error ? err.message : String(err)
+                }`,
+                "execution",
+              ),
               isError: true,
               meta: {
-                mcp: {
-                  server: parsed?.serverName ?? serverName,
-                  tool: parsed?.toolName ?? tool.name,
-                },
+                ...meta,
+                failure: { code: "execution", ran: true },
               },
             };
           }

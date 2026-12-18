@@ -924,20 +924,28 @@ export class ToolExecutor {
               : {}),
           }),
         onTimeout: ({ timeoutMs, abandoned }) => ({
-          content: abandoned
-            ? `tool timed out after ${timeoutMs}ms and did not respond to ` +
-              "cancellation. It may STILL BE RUNNING — do not assume it had " +
-              "no effect; verify external state before retrying."
-            : `tool timed out after ${timeoutMs}ms`,
+          content: toolFailureMessage(
+            abandoned
+              ? `tool timed out after ${timeoutMs}ms and did not respond to ` +
+                  "cancellation. It may STILL BE RUNNING — do not assume it had " +
+                  "no effect; verify external state before retrying."
+              : `tool timed out after ${timeoutMs}ms`,
+            "execution",
+          ),
           isError: true,
+          meta: { failure: { code: "execution" as const, ran: true } },
         }),
       });
       resultContent = timeoutOutcome.result.content;
       isError = timeoutOutcome.result.isError ?? false;
       resultMeta = timeoutOutcome.result.meta;
     } catch (err) {
-      resultContent = `tool execution error: ${(err as Error).message}`;
+      resultContent = toolFailureMessage(
+        `tool execution error: ${(err as Error).message}`,
+        "execution",
+      );
       isError = true;
+      resultMeta = { failure: { code: "execution", ran: true } };
     }
 
     // Output contract. Input was checked before execute; this is the
