@@ -28,7 +28,7 @@
  * are optional.
  */
 
-import type { Tool } from "@envoymesh/envoy-harness";
+import { textToolOutput, type Tool } from "@envoymesh/envoy-harness";
 import { z } from "zod";
 
 import type { BClassAuditEventLike } from "./peer-list.js";
@@ -283,6 +283,7 @@ export const buildRelayStatusTool = (
       .optional()
       .describe("Max number of items in lists (default 50)."),
   }),
+  output: textToolOutput,
   async execute(args, _ctx) {
     const result = await relayStatusBridge({
       ...deps,

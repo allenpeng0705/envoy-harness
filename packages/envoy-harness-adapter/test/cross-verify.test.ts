@@ -22,6 +22,7 @@ import { defaultCrossVerify } from "../src/index.js";
 import type { BuildAgentFn, SignResultFn } from "../src/index.js";
 import { EnvoyHarnessAdapter } from "../src/index.js";
 import {
+  textToolOutput,
   type ModelAdapter,
   type ModelResponse,
   type Tool,
@@ -53,6 +54,7 @@ function bashTool(): Tool {
     name: "bash",
     description: "Run a command.",
     parameters: z.object({ command: z.string() }),
+    output: textToolOutput,
     async execute({ command }, _ctx) {
       return { content: `output of: ${command}` };
     },

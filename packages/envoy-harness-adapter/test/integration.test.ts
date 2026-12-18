@@ -47,6 +47,7 @@ import {
   HookRegistry,
   InMemorySession,
   newSessionId,
+  textToolOutput,
   ToolRegistry,
   type ModelAdapter,
   type ModelResponse,
@@ -87,6 +88,7 @@ function bashTool(): Tool {
     name: "bash",
     description: "Run a command.",
     parameters: z.object({ command: z.string() }),
+    output: textToolOutput,
     async execute({ command }, _ctx) {
       return { content: `output of: ${command}` };
     },

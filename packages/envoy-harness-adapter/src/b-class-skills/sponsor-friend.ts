@@ -52,7 +52,7 @@
  * optional.
  */
 
-import type { Tool } from "@envoymesh/envoy-harness";
+import { textToolOutput, type Tool } from "@envoymesh/envoy-harness";
 import { z } from "zod";
 
 // ---------------------------------------------------------------------------
@@ -658,6 +658,7 @@ export const sponsorFriendTool = (
           "mesh-not-ready guards. Default: false.",
       ),
   }),
+  output: textToolOutput,
   async execute(args, _ctx) {
     const result = await runSponsorFriendBridge(deps, {
       forceBypassGuards: args.force ?? false,

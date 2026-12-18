@@ -35,7 +35,7 @@
  * optional.
  */
 
-import type { Tool } from "@envoymesh/envoy-harness";
+import { textToolOutput, type Tool } from "@envoymesh/envoy-harness";
 import { z } from "zod";
 
 // ---------------------------------------------------------------------------
@@ -238,6 +238,7 @@ export const listPeersTool = (
           "Larger lists are truncated to the most-recently-seen peers.",
       ),
   }),
+  output: textToolOutput,
   async execute(args, _ctx) {
     const result = await listPeersBridge({
       ...deps,

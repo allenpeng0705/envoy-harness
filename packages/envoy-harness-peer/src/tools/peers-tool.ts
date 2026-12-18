@@ -16,7 +16,7 @@
 
 import { z } from "zod";
 
-import type { Tool } from "@envoymesh/envoy-harness";
+import { textToolOutput, type Tool } from "@envoymesh/envoy-harness";
 
 import type { PeerRegistry } from "../registry.js";
 
@@ -47,6 +47,7 @@ export function createPeersTool(
         .optional()
         .describe("Maximum number of peers to return (default 20)."),
     }),
+    output: textToolOutput,
     async execute(args) {
       const max = args.limit ?? options.limit ?? 20;
       const entries = registry.list().slice(0, max);

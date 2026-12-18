@@ -27,6 +27,7 @@ import {
   Agent,
   InMemorySession,
   newSessionId,
+  textToolOutput,
   ToolRegistry,
   type ModelAdapter,
   type ModelResponse,
@@ -103,6 +104,7 @@ function makeReadFile(): Tool {
     name: "read_file",
     description: "Read a file.",
     parameters: z.object({ path: z.string() }),
+    output: textToolOutput,
     async execute({ path }, _ctx) {
       return { content: `contents of ${path}` };
     },
@@ -114,6 +116,7 @@ function makeBash(): Tool {
     name: "bash",
     description: "Run a command.",
     parameters: z.object({ command: z.string() }),
+    output: textToolOutput,
     async execute({ command }, _ctx) {
       return { content: `output of: ${command}` };
     },
