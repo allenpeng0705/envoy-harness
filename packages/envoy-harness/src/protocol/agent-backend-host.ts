@@ -442,8 +442,8 @@ export function retireLiveSession(
   doomed.permissionWait?.resolve("deny");
   cancelPendingUserQuestions(doomed);
   doomed.agent.abort(reason);
-  // Best-effort: drop any Playwright page keyed to this session so ACP
-  // eviction / delete does not leak Chromium across session churn.
+  // Best-effort: drop any Oasis page keyed to this session so ACP
+  // eviction / delete does not leak a browser child across session churn.
   if (
     typeof doomed.agent.cwd === "string" &&
     typeof doomed.agent.getSession === "function"
@@ -454,6 +454,9 @@ export function retireLiveSession(
         const key = `${doomed.agent.cwd}::${session.id}`;
         void import("../tools/builtin/browser/session.js")
           .then((mod) => mod.getBrowserSessionManager().close(key))
+          .catch(() => undefined);
+        void import("../tools/builtin/browser/oasis-managers.js")
+          .then((mod) => mod.closeOasisToolSessionsForAgent(session.id))
           .catch(() => undefined);
       }
     } catch {

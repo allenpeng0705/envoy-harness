@@ -24,7 +24,7 @@ export const browserTypeTool: Tool<typeof params> = {
   timeoutMs: 30_000,
   isConcurrencySafe: () => false,
   description:
-    "Type into a field by selector or browser_snapshot ref. Use clear=true to replace.",
+    "Playwright compatibility: type by selector or browser_snapshot ref. Prefer oasis_native for the default Oasis loop. Use clear=true to replace.",
   parameters: params,
   output: textToolOutput,
   async execute(args, ctx): Promise<ToolResult<string>> {

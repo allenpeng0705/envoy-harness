@@ -49,7 +49,7 @@ On another machine, replace `127.0.0.1` with the peer’s LAN or public IP.
 | `--verify-after-execute` | off | Run verify after each submit |
 | `--advertise` | off | Publish mDNS / DNS-SD (`_envoy-harness._tcp.local`) |
 | `--device-worker` | off | Advertise capability `device-worker` (mobile `device_*` host) |
-| `--browser-worker` | off | Advertise capability `browser-worker` (Playwright `browser_*` host) |
+| `--browser-worker` | off | Advertise capability `browser-worker` (Oasis `browser_*` host) |
 | `--capability <tag>` | — | Extra capability tag (repeatable) |
 
 ```sh
@@ -60,7 +60,7 @@ envoy-peer serve --port 8123 --peer-id mac-lab \
   --adapter ./envoy-harness-adapter.mjs \
   --device-worker --advertise
 
-# Example: machine with Playwright/Chromium for remote UI debug
+# Example: machine with Oasis + Playwright client for remote UI debug
 envoy-peer serve --port 8124 --peer-id web-lab \
   --adapter ./envoy-harness-adapter.mjs \
   --browser-worker --advertise

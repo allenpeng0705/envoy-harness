@@ -67,7 +67,7 @@ export interface PeerServeArgs {
    */
   deviceWorker?: boolean;
   /**
-   * Advertise capability `browser-worker` (Playwright/Chromium host).
+   * Advertise capability `browser-worker` (Oasis + Playwright client host).
    * Implies including that tag in mDNS TXT when `--advertise` is set.
    */
   browserWorker?: boolean;
@@ -187,7 +187,7 @@ Options:
   --device-worker            advertise capability "device-worker" (mobile
                              Simulator/Emulator host for remote device_* )
   --browser-worker           advertise capability "browser-worker"
-                             (Playwright/Chromium host for remote browser_* )
+                             (Oasis host for remote browser_* )
   --capability <tag>         extra capability tag for routing (repeatable)
   --help                     show this help
 `;

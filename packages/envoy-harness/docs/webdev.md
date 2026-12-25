@@ -1,8 +1,14 @@
 # Web app agent capabilities
 
-Envoy-harness can drive **Vite / React / Next / SPA** UI-debug loops with a
-local Chromium (Playwright), optional remote browser workers over the mesh,
-and the existing jobs/PTY path for long-lived `dev` servers.
+Envoy-harness can drive **Vite / React / Next / SPA** UI-debug loops with the
+**Oasis** browser engine, optional remote browser workers over the mesh, and
+the existing jobs/PTY path for long-lived `dev` servers.
+
+Chromium and Obscura are not used. Oasis is a JavaScript engine that runs in
+Node.js. The default path is native `oasis serve` (`oasis_native`, 22-method
+`Oasis.*` CDP). Playwright (`playwright-core` + `@oasiswww/playwright`) is the
+compatibility client for locators, `page.evaluate`, existing scripts,
+console/network capture, and the headed viewer.
 
 For Flutter / RN / native device loops, see [`mobile.md`](./mobile.md).
 
@@ -24,60 +30,80 @@ The `webdev` preset sets:
 | `askForApproval` | `on-request` |
 | `autoRun` | `safe-only` |
 | `networkAccess` | `true` |
-| Extra `writableRoots` | `node_modules/.vite`, `node_modules/.cache`, `.next`, `dist`, `.nuxt`, `.output`, `.svelte-kit`, `playwright-report`, `test-results`, Playwright browser cache (`$XDG_CACHE_HOME/ms-playwright` or `~/.cache/ms-playwright`, plus macOS `~/Library/Caches/ms-playwright`) |
+| Extra `writableRoots` | `node_modules/.vite`, `node_modules/.cache`, `.next`, `dist`, `.nuxt`, `.output`, `.svelte-kit`, `playwright-report`, `test-results` |
 
-### Gating `browser_*`
+### Gating `oasis_*` and `browser_*`
 
 Tools run only when one of these is true:
 
 1. Sandbox writable roots include a **high-signal** webdev marker  
    (`.vite` / `node_modules/.cache` / `.next` / `.nuxt` / `.output` /
-   `.svelte-kit` / `ms-playwright` / `playwright-report`), **or**
+   `.svelte-kit` / `playwright-report`), **or**
 2. `permissionMode = danger-full-access` / `approve-all`, **or**
 3. `ENVOY_WEB_TOOLS=1`
 
 A bare project `dist/` or generic `test-results/` alone does **not** unlock
 the tools (same idea as mobile not treating a bare `…/build` as a Simulator
 root). The preset still *adds* `dist` / `test-results` as writable paths for
-builds; the gate keys off markers that identify a frontend/Playwright layout.
+builds; the gate keys off markers that identify a frontend layout.
 
 `mobile` and `webdev` share sandbox/approval/auto-run axes. Hosts should keep
 the named preset (`Agent.getPermissionPreset` / ACP `get_policy`) rather than
 inferring from axes alone.
 
+ACP/SDK `session/set_policy { "preset": "webdev" }` and REPL `/preset webdev`
+also register `oasis_*` / `browser_*` on the live catalog. Execute-time gates
+still follow the session policy.
+
 ## Browser tools
 
-Optional dependency (peer / optionalDep):
+Optional dependencies:
 
 ```bash
-npm i playwright && npx playwright install chromium
-# or from the harness package: pnpm add playwright && pnpm exec playwright install chromium
+npm i @oasiswww/browser
+# Playwright compatibility only:
+npm i @oasiswww/playwright playwright-core
 ```
 
-Minimum supported: Playwright **≥ 1.49**. Prefer a build that still exposes
-`page.accessibility.snapshot`; on newer builds the tools fall back to
-`locator.ariaSnapshot()` (YAML text, fewer structured refs).
+Oasis is pre-alpha and proprietary (evaluation license). Supported hosts:
+macOS Apple Silicon, Windows x64/ARM64, Linux x64/ARM64 (headless). The
+headed viewer is macOS/Windows only.
+
+Native-first: register and call `oasis_native` for the default loop. Keep
+`oasis_browser` and `browser_*` for Playwright compatibility. Native and
+Playwright sessions are separate; do not mix handles or revisions.
 
 | Tool | Role |
 |---|---|
-| `browser_navigate` | Open/goto URL; wait for load (`wait_until`, `timeout_ms`, `headed`) |
-| `browser_snapshot` | Accessibility tree + actionable `ref=eN` |
-| `browser_click` / `browser_type` / `browser_press` | Act by CSS/role selector or snapshot ref |
-| `browser_screenshot` | PNG → **vision** multimodal tool result |
-| `browser_console` | Recent console messages / errors |
-| `browser_network` | Recent request/response summary |
-| `browser_close` | Close page/context for this agent session |
+| `oasis_native` | **Default.** Native `oasis serve` 22-method `Oasis.*` CDP: launch/open, observe/find, click/type/fill, stroke, capture, downloads |
+| `oasis_print` | One-shot VMPrint PDF / PNG / SDL / SDL JSON / HTML |
+| `oasis_visual_diff` | Compare two workspace PNG screenshots |
+| `oasis_markdown_pdf` | Markdown → VMPrint vector PDF |
+| `oasis_browser` | Playwright compatibility: 28 actions, locators, `page.evaluate`, live PDF, standard CDP |
+| `browser_navigate` | Playwright compatibility: open/goto URL; wait for load (`wait_until`, `timeout_ms`, `headed`) |
+| `browser_snapshot` | Playwright compatibility: Oasis SDL scene + `@eN` / `eN` refs |
+| `browser_click` / `browser_type` / `browser_press` | Playwright compatibility: CSS selector or snapshot ref |
+| `browser_screenshot` | Playwright compatibility: PNG → **vision** multimodal tool result |
+| `browser_console` | Playwright compatibility: recent console messages / errors |
+| `browser_network` | Playwright compatibility: recent request/response summary |
+| `browser_close` | Playwright compatibility: close page/context for this agent session |
 
 ### Session behavior
 
-- One Chromium context per agent cwd + session id (process-local manager).
-- **Headless by default** on first open. Pass `headed: true` (or `false`) on
-  `browser_navigate` to set mode for **that session**; omit `headed` on later
-  navigates to keep the prior mode. Headed and headless sessions can coexist
-  (separate Chromium processes); flipping mode on one key does not close others.
-- Snapshot refs for duplicate role+name pairs use Playwright
-  `>> nth=N` so `e1` / `e2` stay unambiguous. When only ariaSnapshot YAML is
-  available, refs may be empty — use CSS/role selectors.
+- Default native session: one `oasis serve` child per agent session id.
+  Launch with `oasis_native action=launch`. Trusted local URLs need
+  `options.allowPrivateNetwork=true` because native `oasis serve` cannot
+  take a JS per-request policy. The CLI `--allow-private-network` flag is
+  all-or-nothing (loopback, LAN, and metadata).
+- Playwright compatibility session: one Oasis child + Playwright CDP page
+  per agent cwd + session id. Loopback URLs auto-enable private-network
+  access on that path. RFC1918 / metadata addresses stay blocked.
+- **Headless by default.** Native `oasis serve` stays headless. Pass
+  `headed: true` on `browser_navigate` when a visible Oasis window is
+  required. Linux has no Oasis viewer.
+- `wait_until: networkidle` is mapped to `load` (Oasis settles the page).
+- Snapshot refs are Oasis handles (`@e3`). Native revisions are not
+  interchangeable with Playwright compatibility revisions.
 - Long `vite` / `next dev` / builds should use **jobs / PTY** (`bash`
   background, `job_*`, `terminal_*`) — do not block the turn on the server.
 
@@ -88,9 +114,21 @@ Bundled under `packages/envoy-harness/skills/` (package skill root
 
 | Skill | When |
 |---|---|
-| `vite-react` | Vite + React HMR / Vitest / Playwright e2e |
-| `nextjs` | App Router, `next dev` / `next build` |
-| `frontend-debug` | Generic SPA / static / Storybook loop |
+| `vite-react` | Native-first Vite + React HMR / Vitest; Playwright e2e as compatibility |
+| `nextjs` | Native-first App Router, `next dev` / `next build` |
+| `frontend-debug` | Generic SPA / static / Storybook loop on `oasis_native` |
+| `oasis-browser` | Entry playbook: native-first `oasis_native`, then Playwright compatibility |
+| `oasis-playwright-testing` | Playwright locators and scripts on Oasis |
+| `oasis-print-publishing` | VMPrint PDF/PNG/SDL publishing |
+| `oasis-spatial-apps` | SDL-first forms, overlays, canvas drag |
+| `oasis-photopea` | Photopea / Photoshop-class canvas apps |
+| `oasis-web-research` | Evidence-backed research on rendered pages |
+| `oasis-structured-data` | Tables/lists/cards → JSON/CSV |
+| `oasis-visual-qa` | Screenshot and layout QA |
+| `oasis-report-builder` | Compose and publish reports |
+| `oasis-web-debug` | Console, network, SDL debug |
+| `oasis-profile-sessions` | Profiles, cookies, isolated sessions |
+| `oasis-native` | Default 22-method Oasis CDP loop |
 
 ## Vision bridging
 
@@ -100,7 +138,7 @@ images in the transcript.
 
 ## Remote browser worker (mesh)
 
-On a host with Playwright/Chromium:
+On a host with Oasis (add the Playwright client packages when compatibility tools are needed):
 
 ```bash
 envoy-peer serve --port 8123 --peer-id web-lab \
@@ -115,9 +153,9 @@ envoy-harness --repl --peers web-lab@192.168.1.10:8123 --permission-preset webde
 ```
 
 Route long UI debug with `task` toward capability `browser-worker` / skill
-`browser-debug` (`preferred_peer_id` or capability tag). Helpers:
-`src/web/browser-worker.ts`. Adapter skill mapping:
-`@envoymesh/envoy-harness-adapter` → `browser-debug`.
+`browser-debug` (`preferred_peer_id` or capability tag). Prefer `oasis_native`
+on that peer. Adapter skill `browser-debug` still exposes the Playwright
+compatibility `browser_*` surface. Helpers: `src/web/browser-worker.ts`.
 
 See also [`distributed-collaboration.md`](./distributed-collaboration.md) §1.3.
 
@@ -132,3 +170,4 @@ ENVOY_WEB_SMOKE=1 pnpm --filter @envoymesh/envoy-harness test test/web/smoke.tes
 - Replacing Cursor’s IDE MCP Playwright (builtins are for the harness agent loop)
 - Cloud browser farms / full Lighthouse CI productization
 - Appium / Selenium stacks
+- Cloud Oasis farms and headed Linux viewers

@@ -695,6 +695,10 @@ export async function runAgent(
       reason: "exit",
       messages: session.messages.length,
     }).catch(() => undefined);
+    const { closeAllBrowserToolSessions } = await import(
+      "../../tools/builtin/browser/index.js"
+    );
+    await closeAllBrowserToolSessions().catch(() => undefined);
     await disposePeers().catch(() => undefined);
     // Release the exclusive write lease on EVERY exit path — including a
     // throw out of `agent.run`. Flushing alone leaves `PersistedSession`'s

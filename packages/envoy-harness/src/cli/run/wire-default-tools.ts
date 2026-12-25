@@ -16,11 +16,11 @@ import { withExposure } from "../../tools/deferred.js";
 import { wireCordisExtensions } from "../../cordis/wire-from-config.js";
 import type { SkillRegistry } from "../../skills/index.js";
 
+import { registerCliBuiltinTools } from "./register-builtin-tools.js";
 import {
   domainPacksFromPolicy,
-  registerCliBuiltinTools,
   registerDomainBuiltinTools,
-} from "./register-builtin-tools.js";
+} from "../../tools/register-domain-tools.js";
 
 export interface WireDefaultToolsOptions {
   tools: ToolRegistry;

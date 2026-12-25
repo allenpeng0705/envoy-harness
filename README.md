@@ -287,7 +287,7 @@ pnpm --filter @envoymesh/envoy-harness-peer exec \
 envoy-peer serve --port 8123 --peer-id mac-lab \
   --adapter ./path-to-adapter.mjs --device-worker --advertise
 
-# Host with Playwright Chromium — remote browser_* / browser-debug
+# Host with Oasis + Playwright client — remote browser_* / browser-debug
 envoy-peer serve --port 8124 --peer-id web-lab \
   --adapter ./path-to-adapter.mjs --browser-worker --advertise
 ```

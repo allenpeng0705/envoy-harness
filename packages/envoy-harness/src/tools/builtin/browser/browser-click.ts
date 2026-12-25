@@ -25,7 +25,7 @@ export const browserClickTool: Tool<typeof params> = {
   timeoutMs: 30_000,
   isConcurrencySafe: () => false,
   description:
-    "Click an element by selector or by ref from the latest browser_snapshot.",
+    "Playwright compatibility: click by selector or browser_snapshot ref. Prefer oasis_native for the default Oasis loop.",
   parameters: params,
   output: textToolOutput,
   async execute(args, ctx): Promise<ToolResult<string>> {

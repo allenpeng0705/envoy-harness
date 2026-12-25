@@ -17,8 +17,8 @@ export const browserScreenshotTool: Tool<typeof params> = {
   timeoutMs: 30_000,
   isConcurrencySafe: () => true,
   description:
-    "Capture a PNG screenshot of the shared browser page and return it as " +
-    "vision content for the model (multimodal tool result).",
+    "Playwright compatibility: capture a PNG of the shared browser page as vision content. " +
+    "Prefer oasis_native capture for the default Oasis loop.",
   parameters: params,
   output: multimodalToolOutput,
   async execute(

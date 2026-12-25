@@ -29,7 +29,7 @@ function ctx(overrides?: Partial<ToolContext>): ToolContext {
       mode: "workspace-write",
       approval: "on-request",
       backend: "none",
-      writableRoots: ["/tmp/spa", "/tmp/spa/.next", "/home/u/.cache/ms-playwright"],
+      writableRoots: ["/tmp/spa", "/tmp/spa/.next"],
       networkAccess: true,
       slashTmpWritable: true,
     },
@@ -89,6 +89,29 @@ function mockManager(page: BrowserPageHandle): BrowserSessionManager {
 
 afterEach(() => {
   setBrowserSessionManager(undefined);
+});
+
+describe("browser_* Playwright compatibility copy", () => {
+  it("marks every browser_* tool as Playwright compatibility", async () => {
+    const { BROWSER_LOOP_TOOLS } = await import(
+      "../../src/tools/builtin/browser/index.js"
+    );
+    for (const tool of BROWSER_LOOP_TOOLS) {
+      expect(tool.description, tool.name).toMatch(/Playwright compatibility/u);
+    }
+    for (const name of [
+      "browser_navigate",
+      "browser_snapshot",
+      "browser_click",
+      "browser_type",
+      "browser_press",
+      "browser_screenshot",
+      "browser_close",
+    ]) {
+      const tool = BROWSER_LOOP_TOOLS.find((t) => t.name === name);
+      expect(tool?.description, name).toMatch(/oasis_native/u);
+    }
+  });
 });
 
 describe("browser_* gate", () => {
@@ -225,13 +248,13 @@ describe("resolveHeadedMode", () => {
       ctx(),
     );
     await browserNavigateTool.execute({ url: "http://localhost:5173/" }, ctx());
-    expect(calls[0]).toEqual({ headed: true });
-    expect(calls[1]).toBeUndefined();
+    expect(calls[0]).toEqual({ url: "http://localhost:5173", headed: true });
+    expect(calls[1]).toEqual({ url: "http://localhost:5173/" });
   });
 });
 
 describe("browser_snapshot aria fallback note", () => {
-  it("notes missing refs when tree is ariaSnapshot YAML only", async () => {
+  it("notes missing refs when snapshot is text only", async () => {
     const page = mockPage({
       async accessibilitySnapshot() {
         return { role: "WebArea", name: "", ariaSnapshot: "- heading" };
@@ -243,6 +266,6 @@ describe("browser_snapshot aria fallback note", () => {
     const result = await browserSnapshotTool.execute({}, ctx());
     expect(result.isError).toBeUndefined();
     expect(String(result.content)).toContain("Interactive refs: 0");
-    expect(String(result.content)).toContain("ariaSnapshot YAML");
+    expect(String(result.content)).toContain("no structured refs");
   });
 });

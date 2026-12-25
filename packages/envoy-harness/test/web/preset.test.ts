@@ -39,12 +39,13 @@ describe("webdev permission preset", () => {
     expect(isWebBrowserAccessAllowed(resolved.sandboxPolicy)).toBe(true);
   });
 
-  it("webdevWritableRoots includes ms-playwright under cache", () => {
+  it("webdevWritableRoots includes Vite/Next caches and omits Chromium downloads", () => {
     const roots = webdevWritableRoots({
       cwd: "/tmp/p",
       homeDir: os.homedir(),
     });
-    expect(roots.some((r) => r.includes("ms-playwright"))).toBe(true);
+    expect(roots.some((r) => r.includes(`${path.sep}.next`) || r.endsWith(".next"))).toBe(true);
+    expect(roots.some((r) => r.includes("ms-playwright"))).toBe(false);
   });
 
   it("does not treat bare cwd / dist / test-results as webdev", async () => {
@@ -66,6 +67,7 @@ describe("webdev permission preset", () => {
     expect(isWebdevWritableRoot("/tmp/app/.next")).toBe(true);
     expect(isWebdevWritableRoot("/tmp/app/.output")).toBe(true);
     expect(isWebdevWritableRoot("/tmp/app/node_modules/.vite")).toBe(true);
-    expect(isWebdevWritableRoot("/home/u/.cache/ms-playwright")).toBe(true);
+    expect(isWebdevWritableRoot("/home/u/.cache/ms-playwright")).toBe(false);
+    expect(isWebdevWritableRoot("/tmp/app/playwright-report")).toBe(true);
   });
 });

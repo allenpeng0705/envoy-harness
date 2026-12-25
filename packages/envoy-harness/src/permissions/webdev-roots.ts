@@ -1,25 +1,21 @@
 /**
  * Writable roots + helpers for the `webdev` permission preset
- * (frontend caches + Playwright browser downloads).
+ * (frontend caches; Oasis needs no Chromium download dir).
  */
 
-import * as os from "node:os";
 import * as path from "node:path";
 
 /** Env override that unlocks `browser_*` tools without the webdev preset. */
 export const ENVOY_WEB_TOOLS_ENV = "ENVOY_WEB_TOOLS";
 
 /**
- * Typical Vite / Next / SPA build caches and Playwright browser dirs.
+ * Typical Vite / Next / SPA build caches.
  * Expanded into `writableRoots` when `permissionPreset = "webdev"`.
  */
 export function webdevWritableRoots(opts: {
   cwd: string;
   homeDir?: string;
 }): string[] {
-  const home = opts.homeDir ?? os.homedir();
-  const xdgCache =
-    process.env["XDG_CACHE_HOME"] ?? path.join(home, ".cache");
   return [
     path.join(opts.cwd, "node_modules", ".vite"),
     path.join(opts.cwd, "node_modules", ".cache"),
@@ -30,8 +26,6 @@ export function webdevWritableRoots(opts: {
     path.join(opts.cwd, ".svelte-kit"),
     path.join(opts.cwd, "playwright-report"),
     path.join(opts.cwd, "test-results"),
-    path.join(xdgCache, "ms-playwright"),
-    path.join(home, "Library", "Caches", "ms-playwright"),
   ];
 }
 
@@ -42,7 +36,7 @@ export function webdevWritableRoots(opts: {
  * `test-results/`) as webdev — that would unlock `browser_*` under
  * default workspace-write for unrelated stacks (Rust, Python, etc.).
  * High-signal markers only: Vite/Next/Nuxt/SvelteKit caches and
- * Playwright dirs.
+ * Playwright report dirs.
  */
 export function isWebdevWritableRoot(root: string): boolean {
   const normalized = root.replace(/\\/g, "/").toLowerCase();
@@ -53,7 +47,6 @@ export function isWebdevWritableRoot(root: string): boolean {
     normalized.includes("/.nuxt") ||
     normalized.includes("/.output") ||
     normalized.includes("/.svelte-kit") ||
-    normalized.includes("/ms-playwright") ||
     normalized.includes("/playwright-report")
   );
 }

@@ -33,6 +33,8 @@ export {
 export {
   BROWSER_TOOLS,
   BROWSER_TOOL_NAMES,
+  BROWSER_LOOP_TOOLS,
+  OASIS_TOOLS,
   browserNavigateTool,
   browserSnapshotTool,
   browserClickTool,
@@ -42,6 +44,11 @@ export {
   browserConsoleTool,
   browserNetworkTool,
   browserCloseTool,
+  oasisBrowserTool,
+  oasisPrintTool,
+  oasisVisualDiffTool,
+  oasisMarkdownPdfTool,
+  oasisNativeTool,
   setBrowserSessionManager,
 } from "./browser/index.js";
 

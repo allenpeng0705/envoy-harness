@@ -35,6 +35,7 @@
  */
 
 import { createProviderAdapter, type ModelAdapter } from "../../index.js";
+import { syncDomainBuiltinToolsForAgent } from "../../tools/register-domain-tools.js";
 import type { ReplCommand } from "./types.js";
 
 /**
@@ -164,6 +165,7 @@ const sandboxCommand: ReplCommand = {
     }
     ctx.args.sandbox = mode as "read-only" | "workspace-write" | "danger-full-access";
     ctx.agent.setPermissionMode(ctx.args.sandbox);
+    syncDomainBuiltinToolsForAgent(ctx.agent);
     ctx.stdout.write(`sandbox: ${mode}\n`);
   },
 };
@@ -249,6 +251,7 @@ const presetCommand: ReplCommand = {
     const preset = ctx.agent.setPermissionPreset(
       name as "safe" | "ask-all" | "approve-all" | "mobile" | "webdev",
     );
+    syncDomainBuiltinToolsForAgent(ctx.agent);
     ctx.args.sandbox = preset.permissionMode;
     ctx.args.approval = preset.askForApproval;
     ctx.args.permissionPreset = preset.name;

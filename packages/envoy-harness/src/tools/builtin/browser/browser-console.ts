@@ -28,7 +28,7 @@ export const browserConsoleTool: Tool<typeof params> = {
   timeoutMs: 10_000,
   isConcurrencySafe: () => true,
   description:
-    "Return recent browser console messages captured since the page opened.",
+    "Playwright compatibility: return recent browser console messages captured since the page opened. Prefer oasis_native for the default Oasis loop; console capture is Playwright-only.",
   parameters: params,
   output: textToolOutput,
   async execute(args, ctx): Promise<ToolResult<string>> {
@@ -42,7 +42,7 @@ export const browserConsoleTool: Tool<typeof params> = {
           isError: true,
         };
       }
-      let entries = page.getConsole(args.limit ?? 50);
+      let entries = await page.getConsole(args.limit ?? 50);
       if (args.errors_only) {
         entries = entries.filter(
           (e) => e.type === "error" || e.type === "warning",

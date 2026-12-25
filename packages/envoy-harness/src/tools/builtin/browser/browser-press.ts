@@ -20,7 +20,8 @@ export const browserPressTool: Tool<typeof params> = {
   name: "browser_press",
   timeoutMs: 15_000,
   isConcurrencySafe: () => false,
-  description: "Press a keyboard key in the shared browser page.",
+  description:
+    "Playwright compatibility: press a keyboard key in the shared browser page. Prefer oasis_native Oasis.pressKey for the default Oasis loop.",
   parameters: params,
   output: textToolOutput,
   async execute(args, ctx): Promise<ToolResult<string>> {

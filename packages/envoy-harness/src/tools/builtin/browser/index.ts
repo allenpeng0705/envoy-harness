@@ -1,5 +1,6 @@
 /**
- * First-party browser tools (Playwright Chromium).
+ * First-party browser tools. Native Oasis CDP is the default path;
+ * Playwright client tools remain for compatibility.
  */
 
 export { browserNavigateTool } from "./browser-navigate.js";
@@ -11,6 +12,25 @@ export { browserScreenshotTool } from "./browser-screenshot.js";
 export { browserConsoleTool } from "./browser-console.js";
 export { browserNetworkTool } from "./browser-network.js";
 export { browserCloseTool } from "./browser-close.js";
+export {
+  oasisBrowserTool,
+  oasisPrintTool,
+  oasisVisualDiffTool,
+  oasisMarkdownPdfTool,
+  oasisNativeTool,
+  OASIS_TOOLS,
+} from "./oasis-tools.js";
+export {
+  closeAllOasisToolSessions,
+  closeOasisToolSessionsForAgent,
+  resetOasisToolManagersForTests,
+} from "./oasis-managers.js";
+export {
+  OASIS_BROWSER_ACTIONS,
+  OASIS_NATIVE_ACTIONS,
+  OASIS_NATIVE_METHODS,
+  OASIS_PRINT_FORMATS,
+} from "./oasis-config.js";
 export {
   requireBrowserAccess,
   browserAccessDeniedResult,
@@ -39,9 +59,10 @@ import { browserPressTool } from "./browser-press.js";
 import { browserScreenshotTool } from "./browser-screenshot.js";
 import { browserSnapshotTool } from "./browser-snapshot.js";
 import { browserTypeTool } from "./browser-type.js";
+import { OASIS_TOOLS } from "./oasis-tools.js";
 
-/** All `browser_*` builtins, registration order. */
-export const BROWSER_TOOLS = [
+/** Coding-loop `browser_*` tools, registration order. */
+export const BROWSER_LOOP_TOOLS = [
   browserNavigateTool,
   browserSnapshotTool,
   browserClickTool,
@@ -53,14 +74,20 @@ export const BROWSER_TOOLS = [
   browserCloseTool,
 ] as const;
 
-export const BROWSER_TOOL_NAMES = BROWSER_TOOLS.map((t) => t.name) as ReadonlyArray<
-  | "browser_navigate"
-  | "browser_snapshot"
-  | "browser_click"
-  | "browser_type"
-  | "browser_press"
-  | "browser_screenshot"
-  | "browser_console"
-  | "browser_network"
-  | "browser_close"
->;
+/**
+ * All browser builtins. Native Oasis tools first, then Playwright
+ * compatibility (`oasis_browser` and `browser_*`).
+ */
+export const BROWSER_TOOLS = [...OASIS_TOOLS, ...BROWSER_LOOP_TOOLS] as const;
+
+export const BROWSER_TOOL_NAMES = BROWSER_TOOLS.map((t) => t.name);
+
+/** Close Playwright `browser_*` pages and Oasis native/bridge children. */
+export async function closeAllBrowserToolSessions(): Promise<void> {
+  const { getBrowserSessionManager } = await import("./session.js");
+  const { closeAllOasisToolSessions } = await import("./oasis-managers.js");
+  await Promise.all([
+    getBrowserSessionManager().closeAll(),
+    closeAllOasisToolSessions(),
+  ]);
+}

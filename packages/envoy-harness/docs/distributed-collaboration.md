@@ -106,9 +106,10 @@ See [`mobile.md`](./mobile.md).
 
 ## 1.3 Browser-worker peers (web)
 
-A host with Playwright/Chromium can advertise capability `browser-worker` and
-expose the same `browser_*` tools (`browser-debug` skill on the adapter; worker
-agent uses `--permission-preset webdev`).
+A host with Oasis can advertise capability `browser-worker` and expose
+native-first `oasis_*` tools plus Playwright compatibility `browser_*`
+(`browser-debug` on the adapter still maps to `browser_*`; worker agent
+uses `--permission-preset webdev`).
 
 ```sh
 envoy-peer serve --port 8124 --peer-id web-lab \

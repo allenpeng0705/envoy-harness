@@ -24,7 +24,7 @@ export const browserNetworkTool: Tool<typeof params> = {
   timeoutMs: 10_000,
   isConcurrencySafe: () => true,
   description:
-    "Summarize recent network responses (method, status, type, URL).",
+    "Playwright compatibility: summarize recent network responses (method, status, type, URL). Prefer oasis_native for the default Oasis loop; network capture is Playwright-only.",
   parameters: params,
   output: textToolOutput,
   async execute(args, ctx): Promise<ToolResult<string>> {
@@ -38,7 +38,7 @@ export const browserNetworkTool: Tool<typeof params> = {
           isError: true,
         };
       }
-      const entries = page.getNetwork(args.limit ?? 50);
+      const entries = await page.getNetwork(args.limit ?? 50);
       if (entries.length === 0) {
         return { content: "No network responses captured." };
       }

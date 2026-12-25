@@ -1,9 +1,9 @@
 /**
- * Browser tool e2e with a mocked Playwright session manager.
+ * Browser tool e2e with a mocked Oasis session manager.
  *
- * Hermetic (no Chromium). Full UI-debug loop: navigate → snapshot →
+ * Hermetic (no live Oasis). Full UI-debug loop: navigate → snapshot →
  * click/type → screenshot (multimodal) → console/network → close.
- * Real Chromium stays behind ENVOY_WEB_SMOKE=1 in smoke.test.ts.
+ * Real Oasis stays behind ENVOY_WEB_SMOKE=1 in smoke.test.ts.
  */
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -187,7 +187,7 @@ describe("e2e: browser_* UI-debug loop (mocked Playwright)", () => {
 
   it("keeps headed mode across navigate when headed is omitted", async () => {
     const page = mockPage();
-    const calls: Array<{ headed?: boolean } | undefined> = [];
+    const calls: Array<{ headed?: boolean; url?: string } | undefined> = [];
     setBrowserSessionManager({
       async ensurePage(_key, opts) {
         calls.push(opts);
@@ -206,8 +206,8 @@ describe("e2e: browser_* UI-debug loop (mocked Playwright)", () => {
       { url: "http://127.0.0.1:5173/about" },
       ctx,
     );
-    expect(calls[0]).toEqual({ headed: true });
-    expect(calls[1]).toBeUndefined();
+    expect(calls[0]).toEqual({ url: "http://127.0.0.1:5173/", headed: true });
+    expect(calls[1]).toEqual({ url: "http://127.0.0.1:5173/about" });
   });
 
   it("refuses browser tools without webdev gate", async () => {
@@ -232,7 +232,7 @@ describe("e2e: browser_* UI-debug loop (mocked Playwright)", () => {
     expect(String(denied.content)).toContain("permission-preset webdev");
   });
 
-  it("notes ariaSnapshot YAML when structured refs are empty", async () => {
+  it("notes missing refs when snapshot is text only", async () => {
     const page = mockPage();
     page.accessibilitySnapshot = async () =>
       ({
@@ -247,7 +247,7 @@ describe("e2e: browser_* UI-debug loop (mocked Playwright)", () => {
     );
     const snap = await browserSnapshotTool.execute({}, webdevCtx("aria"));
     expect(snap.isError).toBeUndefined();
-    expect(String(snap.content)).toMatch(/ariaSnapshot YAML/i);
+    expect(String(snap.content)).toMatch(/no structured refs/i);
   });
 
   it("isolates pages per session key (no cross-session bleed)", async () => {

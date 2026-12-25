@@ -1,6 +1,6 @@
 /**
- * Optional Playwright e2e smoke — real Chromium against a local static page.
- * Skipped unless ENVOY_WEB_SMOKE=1 (requires `npx playwright install chromium`).
+ * Optional Oasis e2e smoke — real Oasis + Playwright client against a local page.
+ * Skipped unless ENVOY_WEB_SMOKE=1 (requires @oasiswww/browser, @oasiswww/playwright, playwright-core).
  */
 
 import { createServer } from "node:http";

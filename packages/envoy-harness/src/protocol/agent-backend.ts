@@ -59,7 +59,7 @@ import {
   turnOutlineOp,
   type SessionConfigLabels,
 } from "./session-introspection-ops.js";
-import { matchPermissionPreset } from "../permissions/presets.js";
+import { getSessionPolicy, setSessionPolicy } from "./session-policy-ops.js";
 import type { Session } from "../session.js";
 import { SessionStore } from "../session/session-store.js";
 import { repairDanglingToolCalls } from "../session/repair.js";
@@ -516,59 +516,7 @@ export function createAgentSessionBackend(
       if (live === undefined) {
         throw new Error(`unknown session: ${params.sessionId}`);
       }
-      // autoRun alone is a flag the next shouldAsk reads — safe while a turn is
-      // blocked on a permission ask (hosts offer "don't ask again" on that card).
-      // Sandbox / approval / preset still need an idle session.
-      const onlyAutoRun =
-        params.autoRun !== undefined &&
-        params.preset === undefined &&
-        params.sandbox === undefined &&
-        params.approval === undefined;
-      if (!onlyAutoRun) assertSessionIdle(live);
-      const out: {
-        sandbox?: string;
-        approval?: string;
-        autoRun?: string;
-        preset?: string;
-      } = {};
-      if (params.preset !== undefined) {
-        // Use Agent.setPermissionPreset so mobile (and future presets)
-        // also expand networkAccess + writableRoots — not just mode/approval.
-        const preset = live.agent.setPermissionPreset(params.preset);
-        live.autoRun = preset.autoRun;
-        out.preset = preset.name;
-        out.sandbox = preset.permissionMode;
-        out.approval = preset.askForApproval;
-        out.autoRun = preset.autoRun;
-      }
-      // Co-sent axes apply on top of the preset (one-knob first, then tweaks).
-      if (params.sandbox !== undefined) {
-        live.agent.setPermissionMode(params.sandbox);
-        out.sandbox = params.sandbox;
-      }
-      if (params.approval !== undefined) {
-        live.agent.setApprovalPolicy(params.approval);
-        out.approval = params.approval;
-      }
-      if (params.autoRun !== undefined) {
-        live.autoRun = params.autoRun;
-        // Keep Agent.autoRun in sync so getPermissionPreset() / get_policy
-        // do not report a stale named preset with a different auto-run axis.
-        live.agent.autoRun = params.autoRun;
-        out.autoRun = params.autoRun;
-      }
-      // After axis overrides, refresh the reported named preset (may clear).
-      if (
-        params.preset !== undefined &&
-        (params.sandbox !== undefined ||
-          params.approval !== undefined ||
-          params.autoRun !== undefined)
-      ) {
-        const matched = live.agent.getPermissionPreset();
-        if (matched !== undefined) out.preset = matched;
-        else delete out.preset;
-      }
-      return out;
+      return setSessionPolicy(live, params);
     },
 
     async getPolicy(params) {
@@ -576,22 +524,7 @@ export function createAgentSessionBackend(
       if (live === undefined) {
         throw new Error(`unknown session: ${params.sessionId}`);
       }
-      const sandbox = live.agent.getPermissionMode();
-      const approval = live.agent.getApprovalPolicy();
-      // Prefer the named preset on the agent (mobile vs webdev share axes).
-      const preset =
-        live.agent.getPermissionPreset() ??
-        matchPermissionPreset({
-          permissionMode: sandbox,
-          askForApproval: approval,
-          ...(live.autoRun !== undefined ? { autoRun: live.autoRun } : {}),
-        });
-      return {
-        sandbox,
-        approval,
-        ...(live.autoRun !== undefined ? { autoRun: live.autoRun } : {}),
-        ...(preset !== undefined ? { preset } : {}),
-      };
+      return getSessionPolicy(live);
     },
 
     async gitDiff(params) {

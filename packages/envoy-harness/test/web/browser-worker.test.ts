@@ -20,12 +20,17 @@ describe("browser-worker", () => {
     ]);
   });
 
-  it("lists browser_* tools", () => {
+  it("lists native-first Oasis tools and Playwright compatibility browser_* tools", () => {
+    expect(BROWSER_WORKER_TOOL_NAMES[0]).toBe("oasis_native");
+    expect(BROWSER_WORKER_TOOL_NAMES).toContain("oasis_browser");
     expect(BROWSER_WORKER_TOOL_NAMES).toContain("browser_navigate");
     expect(BROWSER_WORKER_TOOL_NAMES).toContain("browser_screenshot");
   });
 
-  it("routing hint mentions capability", () => {
-    expect(browserWorkerRoutingHint()).toContain(BROWSER_WORKER_CAPABILITY);
+  it("routing hint mentions capability and native-first Oasis", () => {
+    const hint = browserWorkerRoutingHint();
+    expect(hint).toContain(BROWSER_WORKER_CAPABILITY);
+    expect(hint).toContain("oasis_native");
+    expect(hint).toMatch(/Playwright compatibility/u);
   });
 });

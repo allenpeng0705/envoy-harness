@@ -15,7 +15,8 @@ export const browserCloseTool: Tool<typeof params> = {
   name: "browser_close",
   timeoutMs: 15_000,
   isConcurrencySafe: () => false,
-  description: "Close the shared Playwright page/context for this session.",
+  description:
+    "Playwright compatibility: close the shared Oasis/Playwright page for this session. Prefer oasis_native action=close for a native session.",
   parameters: params,
   output: textToolOutput,
   async execute(_args, ctx): Promise<ToolResult<string>> {

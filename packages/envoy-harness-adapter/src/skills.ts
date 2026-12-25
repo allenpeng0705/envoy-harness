@@ -181,7 +181,7 @@ export const ENVOY_HARNESS_SKILLS: ReadonlyArray<SkillDescriptor> = [
   {
     skillId: "browser-debug",
     description:
-      "Browser worker: navigate/snapshot/click/type in Playwright Chromium, " +
+      "Browser worker: navigate/snapshot/click/type in Oasis via Playwright, " +
       "capture screenshots for vision, and inspect console/network for SPA UI debug.",
     costCeilingUsd: 5.0,
     maxSensitivity: "private",

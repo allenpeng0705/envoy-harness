@@ -41,18 +41,38 @@ describe("CODING_BUILTIN_TOOLS", () => {
   it("ALL_BUILTIN_TOOLS includes domain packs", () => {
     const names = ALL_BUILTIN_TOOLS.map((t) => t.name);
     expect(names).toContain("browser_navigate");
+    expect(names).toContain("oasis_native");
+    expect(names).toContain("oasis_browser");
     expect(names).toContain("device_list");
+    expect(names.indexOf("oasis_native")).toBeLessThan(names.indexOf("oasis_browser"));
+    expect(names.indexOf("oasis_browser")).toBeLessThan(names.indexOf("browser_navigate"));
   });
 });
 
 describe("registerDomainBuiltinTools", () => {
-  it("registers browser only when requested", () => {
+  it("registers native-first Oasis tools and Playwright compatibility when requested", () => {
     const tools = new ToolRegistry();
     registerCliBuiltinTools(tools, { spillRoot: "/tmp/spill-test" });
     expect(tools.get("browser_navigate")).toBeUndefined();
+    expect(tools.get("oasis_native")).toBeUndefined();
     registerDomainBuiltinTools(tools, { browser: true, mobile: false });
+    expect(tools.get("oasis_native")).toBeDefined();
+    expect(tools.get("oasis_browser")).toBeDefined();
     expect(tools.get("browser_navigate")).toBeDefined();
     expect(tools.get("device_list")).toBeUndefined();
+    const names = tools.names();
+    expect(names.indexOf("oasis_native")).toBeLessThan(names.indexOf("oasis_browser"));
+    expect(names.indexOf("oasis_browser")).toBeLessThan(names.indexOf("browser_navigate"));
+  });
+
+  it("is idempotent so a later policy unlock can re-register packs", () => {
+    const tools = new ToolRegistry();
+    registerDomainBuiltinTools(tools, { browser: true, mobile: true });
+    expect(() =>
+      registerDomainBuiltinTools(tools, { browser: true, mobile: true }),
+    ).not.toThrow();
+    expect(tools.get("oasis_native")).toBeDefined();
+    expect(tools.get("device_list")).toBeDefined();
   });
 
   it("domainPacksFromPolicy follows webdev preset roots", () => {

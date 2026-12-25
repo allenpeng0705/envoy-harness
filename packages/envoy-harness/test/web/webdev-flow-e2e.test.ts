@@ -30,24 +30,27 @@ import type { ToolContext } from "../../src/tools/types.js";
 import type { Session } from "../../src/session.js";
 import { FakeModel, textResponse } from "../fixtures/fake-model.js";
 
-function backendWithRealAgent(cwd: string) {
-  return createAgentSessionBackend({
-    defaultCwd: cwd,
-    createAgent: ({ sessionId, session }) =>
-      new Agent({
-        model: new FakeModel([textResponse("ok")]),
-        tools: new ToolRegistry(),
-        hooks: new HookRegistry(),
-        session:
-          session ??
-          new InMemorySession(sessionId, {
-            cwd,
-            permissionMode: "read-only",
-            startedAt: new Date().toISOString(),
-          }),
-        cwd,
-      }),
-  });
+function backendWithRealAgent(cwd: string, tools = new ToolRegistry()) {
+  return {
+    tools,
+    backend: createAgentSessionBackend({
+      defaultCwd: cwd,
+      createAgent: ({ sessionId, session }) =>
+        new Agent({
+          model: new FakeModel([textResponse("ok")]),
+          tools,
+          hooks: new HookRegistry(),
+          session:
+            session ??
+            new InMemorySession(sessionId, {
+              cwd,
+              permissionMode: "read-only",
+              startedAt: new Date().toISOString(),
+            }),
+          cwd,
+        }),
+    }),
+  };
 }
 
 function mockPage(): BrowserPageHandle {
@@ -85,8 +88,9 @@ afterEach(() => {
 
 describe("e2e: ACP /preset syncs policy for hosts", () => {
   it("prompt /preset webdev then get_policy sees safe-only autoRun", async () => {
-    const backend = backendWithRealAgent("/tmp/spa");
+    const { backend, tools } = backendWithRealAgent("/tmp/spa");
     const { sessionId } = await backend.createSession({ cwd: "/tmp/spa" });
+    expect(tools.get("oasis_native")).toBeUndefined();
 
     const slash = await backend.prompt({
       sessionId,
@@ -101,11 +105,13 @@ describe("e2e: ACP /preset syncs policy for hosts", () => {
     expect(got.preset).toBe("webdev");
     expect(got.sandbox).toBe("workspace-write");
     expect(got.autoRun).toBe("safe-only");
+    expect(tools.get("oasis_native")).toBeDefined();
+    expect(tools.get("browser_navigate")).toBeDefined();
   });
 
   it("wire ACP: /preset mobile then set_policy webdev over JSON-RPC", async () => {
     const pair = createInProcessJsonRpcPair();
-    const backend = backendWithRealAgent("/tmp/app");
+    const { backend, tools } = backendWithRealAgent("/tmp/app");
     const dispose = attachAcpServer({
       connection: pair.server,
       backend,
@@ -133,6 +139,8 @@ describe("e2e: ACP /preset syncs policy for hosts", () => {
     expect(set.result.sandbox).toBe("workspace-write");
     expect(set.result.autoRun).toBe("off");
     expect(set.result.preset).toBeUndefined();
+    expect(tools.get("oasis_native")).toBeDefined();
+    expect(tools.get("device_list")).toBeDefined();
 
     dispose();
     pair.close();
@@ -243,9 +251,9 @@ describe("e2e: session delete closes Playwright page", () => {
 
     const backend = createAgentSessionBackend({
       defaultCwd: "/tmp/spa",
-      sessionStore: store as Parameters<
-        typeof createAgentSessionBackend
-      >[0]["sessionStore"],
+      sessionStore: store as unknown as NonNullable<
+        Parameters<typeof createAgentSessionBackend>[0]["sessionStore"]
+      >,
       createAgent: ({ sessionId, session, cwd }) =>
         new Agent({
           model: new FakeModel([textResponse("ok")]),
@@ -290,7 +298,7 @@ describe("e2e: session delete closes Playwright page", () => {
 describe("e2e: SDK dialect set_policy / get_policy", () => {
   it("session/create → set_policy webdev → get_policy", async () => {
     const pair = createInProcessJsonRpcPair();
-    const backend = backendWithRealAgent("/tmp/spa");
+    const { backend, tools } = backendWithRealAgent("/tmp/spa");
     attachSdkServer({ connection: pair.server, backend });
 
     const { sessionId } = (await pair.client.request("session/create", {
@@ -305,6 +313,7 @@ describe("e2e: SDK dialect set_policy / get_policy", () => {
     };
     expect(set.result.preset).toBe("webdev");
     expect(set.result.autoRun).toBe("safe-only");
+    expect(tools.get("oasis_native")).toBeDefined();
 
     const got = (await pair.client.request("session/get_policy", {
       sessionId,

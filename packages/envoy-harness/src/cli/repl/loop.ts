@@ -610,6 +610,10 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
         await wired.cordisDispose().catch(() => undefined);
       }
       await environment.dispose().catch(() => undefined);
+      const { closeAllBrowserToolSessions } = await import(
+        "../../tools/builtin/browser/index.js"
+      );
+      await closeAllBrowserToolSessions().catch(() => undefined);
       if (mcpWire !== undefined) {
         await mcpWire.dispose().catch(() => undefined);
       }

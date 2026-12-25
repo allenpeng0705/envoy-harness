@@ -212,7 +212,8 @@ async function resolveAcpBackend(
     const tools = new ToolRegistry();
     const { wireDefaultTools } = await import("./wire-default-tools.js");
     // Shared registry for the ACP process lifetime; spill isolates by
-    // ctx.session.id at write time. Domain packs follow process config.
+    // ctx.session.id at write time. Domain packs start from process config
+    // and are added later if set_policy /preset unlocks webdev or mobile.
     const wired = await wireDefaultTools({
       tools,
       cwd: defaultCwd,
@@ -517,6 +518,10 @@ async function resolveAcpBackend(
           await wired.cordisDispose().catch(() => undefined);
         }
         await env.dispose().catch(() => undefined);
+        const { closeAllBrowserToolSessions } = await import(
+          "../../tools/builtin/browser/index.js"
+        );
+        await closeAllBrowserToolSessions().catch(() => undefined);
         if (clusterDispose !== undefined) {
           await clusterDispose().catch(() => undefined);
         }

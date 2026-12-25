@@ -1,10 +1,12 @@
 /**
- * Process-local Playwright browser session manager.
+ * Process-local Oasis + Playwright browser session manager.
  *
  * Injectable for unit tests via {@link setBrowserSessionManager}.
- * Playwright is an optional peer dependency — missing install yields
- * a clear error pointing at `playwright` + browser download.
+ * Oasis / playwright-core are optional — missing install yields a
+ * clear error. Chromium is not launched.
  */
+
+import { OasisPlaywrightSessionManager } from "./oasis-session.js";
 
 export interface BrowserConsoleEntry {
   type: string;
@@ -27,12 +29,20 @@ export interface BrowserSnapshotRef {
   selector: string;
 }
 
+export interface BrowserObserveResult {
+  body: string;
+  refs: BrowserSnapshotRef[];
+  revision: string;
+}
+
 export interface BrowserPageHandle {
   goto(
     url: string,
     options?: { waitUntil?: "load" | "domcontentloaded" | "networkidle"; timeoutMs?: number },
   ): Promise<void>;
   accessibilitySnapshot(): Promise<unknown>;
+  /** Oasis SDL observation. Optional so unit-test mocks can omit it. */
+  observe?(): Promise<BrowserObserveResult>;
   click(target: { selector?: string; ref?: string }): Promise<void>;
   type(
     target: { selector?: string; ref?: string },
@@ -44,216 +54,18 @@ export interface BrowserPageHandle {
   url(): string;
   setRefs(refs: ReadonlyArray<BrowserSnapshotRef>): void;
   resolveRef(ref: string): string | undefined;
-  getConsole(limit?: number): BrowserConsoleEntry[];
-  getNetwork(limit?: number): BrowserNetworkEntry[];
+  getConsole(limit?: number): BrowserConsoleEntry[] | Promise<BrowserConsoleEntry[]>;
+  getNetwork(limit?: number): BrowserNetworkEntry[] | Promise<BrowserNetworkEntry[]>;
 }
 
 export interface BrowserSessionManager {
   ensurePage(
     key: string,
-    opts?: { headed?: boolean },
+    opts?: { headed?: boolean; url?: string },
   ): Promise<BrowserPageHandle>;
   getPage(key: string): BrowserPageHandle | undefined;
   close(key: string): Promise<void>;
   closeAll(): Promise<void>;
-}
-
-const PLAYWRIGHT_MISSING =
-  "Playwright is not installed. Run `npm i playwright` (or install the " +
-  "optionalDependency) then `npx playwright install chromium`.";
-
-/** Minimal Playwright surface — avoid hard compile dep on the optional package. */
-interface PwPage {
-  goto(
-    url: string,
-    options?: { waitUntil?: string; timeout?: number },
-  ): Promise<unknown>;
-  accessibility?: {
-    snapshot?(options?: { interestingOnly?: boolean }): Promise<unknown>;
-  };
-  /** Playwright ≥1.49; preferred once accessibility.snapshot is gone. */
-  locator(selector: string): {
-    ariaSnapshot?(): Promise<string>;
-    first(): {
-      click(): Promise<void>;
-      fill(text: string): Promise<void>;
-    };
-    click(): Promise<void>;
-    fill(text: string): Promise<void>;
-  };
-  keyboard: {
-    type(text: string): Promise<void>;
-    press(key: string): Promise<void>;
-  };
-  screenshot(options?: { type?: string; fullPage?: boolean }): Promise<Buffer>;
-  url(): string;
-  on(event: string, handler: (...args: never[]) => void): void;
-  close(): Promise<void>;
-}
-
-interface PwBrowserContext {
-  newPage(): Promise<PwPage>;
-  close(): Promise<void>;
-}
-
-interface PwBrowser {
-  newContext(): Promise<PwBrowserContext>;
-  close(): Promise<void>;
-}
-
-interface PwModule {
-  chromium: {
-    launch(options?: { headless?: boolean }): Promise<PwBrowser>;
-  };
-}
-
-async function loadPlaywright(): Promise<PwModule> {
-  try {
-    return (await import("playwright")) as unknown as PwModule;
-  } catch {
-    throw new Error(PLAYWRIGHT_MISSING);
-  }
-}
-
-const MAX_RING = 200;
-
-class PlaywrightPageHandle implements BrowserPageHandle {
-  private refs = new Map<string, string>();
-  private consoleEntries: BrowserConsoleEntry[] = [];
-  private networkEntries: BrowserNetworkEntry[] = [];
-
-  constructor(private readonly page: PwPage) {
-    this.page.on("console", ((msg: { type(): string; text(): string }) => {
-      this.consoleEntries.push({
-        type: msg.type(),
-        text: msg.text(),
-        timestamp: Date.now(),
-      });
-      if (this.consoleEntries.length > MAX_RING) {
-        this.consoleEntries.splice(0, this.consoleEntries.length - MAX_RING);
-      }
-    }) as (...args: never[]) => void);
-    this.page.on("response", ((res: {
-      url(): string;
-      status(): number;
-      request(): { method(): string; resourceType(): string };
-    }) => {
-      const req = res.request();
-      this.networkEntries.push({
-        method: req.method(),
-        url: res.url(),
-        status: res.status(),
-        resourceType: req.resourceType(),
-        timestamp: Date.now(),
-      });
-      if (this.networkEntries.length > MAX_RING) {
-        this.networkEntries.splice(0, this.networkEntries.length - MAX_RING);
-      }
-    }) as (...args: never[]) => void);
-  }
-
-  async goto(
-    url: string,
-    options?: {
-      waitUntil?: "load" | "domcontentloaded" | "networkidle";
-      timeoutMs?: number;
-    },
-  ): Promise<void> {
-    await this.page.goto(url, {
-      waitUntil: options?.waitUntil ?? "load",
-      timeout: options?.timeoutMs ?? 30_000,
-    });
-  }
-
-  async accessibilitySnapshot(): Promise<unknown> {
-    const snap = this.page.accessibility?.snapshot;
-    if (typeof snap === "function") {
-      return snap.call(this.page.accessibility, { interestingOnly: true });
-    }
-    // Playwright 1.57+ removed accessibility.snapshot — fall back to
-    // locator.ariaSnapshot YAML so browser_snapshot still returns text.
-    const aria = this.page.locator(":root").ariaSnapshot;
-    if (typeof aria === "function") {
-      const yaml = await aria.call(this.page.locator(":root"));
-      return { role: "WebArea", name: "", ariaSnapshot: yaml };
-    }
-    throw new Error(
-      "This Playwright build has neither accessibility.snapshot nor " +
-        "locator.ariaSnapshot. Install playwright@>=1.49 <1.57 or a " +
-        "newer build that exposes ariaSnapshot.",
-    );
-  }
-
-  private resolveTarget(target: {
-    selector?: string;
-    ref?: string;
-  }): string {
-    if (target.ref !== undefined && target.ref.length > 0) {
-      const sel = this.resolveRef(target.ref);
-      if (sel === undefined) {
-        throw new Error(
-          `Unknown ref "${target.ref}". Call browser_snapshot first and use a listed ref.`,
-        );
-      }
-      return sel;
-    }
-    if (target.selector !== undefined && target.selector.length > 0) {
-      return target.selector;
-    }
-    throw new Error("Provide selector or ref");
-  }
-
-  async click(target: { selector?: string; ref?: string }): Promise<void> {
-    await this.page.locator(this.resolveTarget(target)).click();
-  }
-
-  async type(
-    target: { selector?: string; ref?: string },
-    text: string,
-    options?: { clear?: boolean },
-  ): Promise<void> {
-    const loc = this.page.locator(this.resolveTarget(target));
-    if (options?.clear) {
-      await loc.fill(text);
-    } else {
-      await loc.click();
-      await this.page.keyboard.type(text);
-    }
-  }
-
-  async press(key: string): Promise<void> {
-    await this.page.keyboard.press(key);
-  }
-
-  async screenshot(): Promise<Buffer> {
-    return this.page.screenshot({ type: "png", fullPage: false });
-  }
-
-  url(): string {
-    return this.page.url();
-  }
-
-  setRefs(refs: ReadonlyArray<BrowserSnapshotRef>): void {
-    this.refs.clear();
-    for (const r of refs) this.refs.set(r.ref, r.selector);
-  }
-
-  resolveRef(ref: string): string | undefined {
-    return this.refs.get(ref);
-  }
-
-  getConsole(limit = 50): BrowserConsoleEntry[] {
-    return this.consoleEntries.slice(-Math.max(1, limit));
-  }
-
-  getNetwork(limit = 50): BrowserNetworkEntry[] {
-    return this.networkEntries.slice(-Math.max(1, limit));
-  }
-
-  /** Underlying Playwright page (close path). */
-  get rawPage(): PwPage {
-    return this.page;
-  }
 }
 
 /**
@@ -278,96 +90,13 @@ export function headedModeForEnsure(
   return resolveHeadedMode(opts, undefined);
 }
 
-class PlaywrightSessionManager implements BrowserSessionManager {
-  /** One Chromium process per headed mode so sessions don't cross-kill. */
-  private readonly browsers = new Map<boolean, PwBrowser>();
-  private readonly pages = new Map<
-    string,
-    {
-      handle: PlaywrightPageHandle;
-      context: PwBrowserContext;
-      headed: boolean;
-    }
-  >();
-
-  private async launchBrowser(headed: boolean): Promise<PwBrowser> {
-    const existing = this.browsers.get(headed);
-    if (existing !== undefined) return existing;
-    const pw = await loadPlaywright();
-    try {
-      const browser = await pw.chromium.launch({ headless: !headed });
-      this.browsers.set(headed, browser);
-      return browser;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/Executable doesn't exist|browserType\.launch/i.test(msg)) {
-        throw new Error(
-          `${PLAYWRIGHT_MISSING} (browser binary missing: ${msg})`,
-        );
-      }
-      throw err;
-    }
-  }
-
-  private async maybeCloseBrowser(headed: boolean): Promise<void> {
-    const stillUsed = [...this.pages.values()].some((p) => p.headed === headed);
-    if (stillUsed) return;
-    const browser = this.browsers.get(headed);
-    if (browser === undefined) return;
-    this.browsers.delete(headed);
-    await browser.close().catch(() => undefined);
-  }
-
-  async ensurePage(
-    key: string,
-    opts?: { headed?: boolean },
-  ): Promise<BrowserPageHandle> {
-    const existing = this.pages.get(key);
-    const headed = resolveHeadedMode(opts, existing?.headed);
-    if (existing !== undefined && existing.headed === headed) {
-      return existing.handle;
-    }
-    // Headed flip for this key only — other sessions keep their pages.
-    if (existing !== undefined) {
-      await this.close(key);
-    }
-
-    const browser = await this.launchBrowser(headed);
-    const context = await browser.newContext();
-    const page = await context.newPage();
-    const handle = new PlaywrightPageHandle(page);
-    this.pages.set(key, { handle, context, headed });
-    return handle;
-  }
-
-  getPage(key: string): BrowserPageHandle | undefined {
-    return this.pages.get(key)?.handle;
-  }
-
-  async close(key: string): Promise<void> {
-    const entry = this.pages.get(key);
-    if (entry === undefined) return;
-    this.pages.delete(key);
-    await entry.context.close().catch(() => undefined);
-    await this.maybeCloseBrowser(entry.headed);
-  }
-
-  async closeAll(): Promise<void> {
-    const keys = [...this.pages.keys()];
-    for (const k of keys) await this.close(k);
-    for (const headed of [...this.browsers.keys()]) {
-      await this.maybeCloseBrowser(headed);
-    }
-  }
-}
-
-let manager: BrowserSessionManager = new PlaywrightSessionManager();
+let manager: BrowserSessionManager = new OasisPlaywrightSessionManager();
 
 /** Override the process-local session manager (tests). */
 export function setBrowserSessionManager(
   next: BrowserSessionManager | undefined,
 ): void {
-  manager = next ?? new PlaywrightSessionManager();
+  manager = next ?? new OasisPlaywrightSessionManager();
 }
 
 export function getBrowserSessionManager(): BrowserSessionManager {

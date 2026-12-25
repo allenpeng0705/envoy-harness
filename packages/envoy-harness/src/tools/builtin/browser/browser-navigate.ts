@@ -22,7 +22,7 @@ const params = z.object({
     .boolean()
     .optional()
     .describe(
-      "true = headed Chromium; false = headless. Omit to keep this session's prior mode (default headless on first open).",
+      "true = headed Oasis viewer (macOS/Windows); false = headless. Omit to keep this session's prior mode (default headless on first open).",
     ),
   timeout_ms: z.number().int().positive().optional(),
 });
@@ -32,8 +32,8 @@ export const browserNavigateTool: Tool<typeof params> = {
   timeoutMs: 60_000,
   isConcurrencySafe: () => false,
   description:
-    "Open or navigate the shared browser page to a URL (Playwright Chromium). " +
-    "Headless by default; set headed=true when a display is available.",
+    "Playwright compatibility: open or navigate the shared Oasis page to a URL. " +
+    "Prefer oasis_native for the default Oasis loop. Headless by default; set headed=true when a display is available.",
   parameters: params,
   output: textToolOutput,
   async execute(args, ctx): Promise<ToolResult<string>> {
@@ -42,8 +42,11 @@ export const browserNavigateTool: Tool<typeof params> = {
     try {
       const page = await getBrowserSessionManager().ensurePage(
         browserSessionKey(ctx),
-        // Omit headed when unset so the session keeps its prior headed mode.
-        args.headed !== undefined ? { headed: args.headed } : undefined,
+        {
+          url: args.url,
+          // Omit headed when unset so the session keeps its prior headed mode.
+          ...(args.headed !== undefined ? { headed: args.headed } : {}),
+        },
       );
       await page.goto(args.url, {
         ...(args.wait_until !== undefined

@@ -21,10 +21,8 @@ export const browserSnapshotTool: Tool<typeof params> = {
   timeoutMs: 30_000,
   isConcurrencySafe: () => true,
   description:
-    "Return the page accessibility tree with [ref=eN] markers for interactive " +
-    "nodes when the a11y API is available. Use those refs with browser_click / " +
-    "browser_type. On newer Playwright builds that only expose ariaSnapshot YAML, " +
-    "refs may be empty — use CSS/role selectors instead.",
+    "Playwright compatibility: return the Oasis SDL scene with @eN / eN refs. " +
+    "Prefer oasis_native observe/find for the default Oasis loop. CSS selectors still work with browser_click / browser_type.",
   parameters: params,
   output: textToolOutput,
   async execute(_args, ctx): Promise<ToolResult<string>> {
@@ -37,6 +35,13 @@ export const browserSnapshotTool: Tool<typeof params> = {
         return {
           content: "No open browser page. Call browser_navigate first.",
           isError: true,
+        };
+      }
+      if (typeof page.observe === "function") {
+        const observed = await page.observe();
+        page.setRefs(observed.refs);
+        return {
+          content: `URL: ${page.url()}\n${observed.body}`,
         };
       }
       const tree = await page.accessibilitySnapshot();
@@ -56,10 +61,8 @@ export const browserSnapshotTool: Tool<typeof params> = {
       ];
       if (ariaFallback && refs.length === 0) {
         headerParts.push(
-          "Note: this Playwright build returned ariaSnapshot YAML only " +
-            "(no structured refs). Use CSS/role selectors with browser_click / " +
-            "browser_type, or install a Playwright that still exposes " +
-            "accessibility.snapshot for ref=eN markers.",
+          "Note: snapshot returned text only (no structured refs). " +
+            "Use CSS/role selectors with browser_click / browser_type.",
         );
       }
       const header = `${headerParts.join("\n")}\n`;
