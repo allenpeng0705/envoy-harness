@@ -4,4 +4,4 @@
  *
  * Keep in sync with `packages/envoy-harness/package.json` `"version"`.
  */
-export const VERSION = "0.3.0" as const;
+export const VERSION = "0.4.0" as const;
