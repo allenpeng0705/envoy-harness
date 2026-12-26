@@ -8,7 +8,7 @@ when-to-use: When working on a Flutter project (pubspec.yaml), running on iOS Si
 
 ## Prerequisites
 
-- `device_*` tools are available by default. The first device tool call expands Simulator/SDK roots and network access.
+- `device_*` tools are available by default. Device tools receive Simulator/SDK roots and network access for that call only. Use the `mobile` preset to grant these permissions to the whole session.
 - Long boots/builds: prefer `bash` with background jobs / `job_*` / PTY — do not block the turn on multi-minute Gradle/Xcode compiles.
 
 ## Standard loop

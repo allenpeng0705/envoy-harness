@@ -322,6 +322,7 @@ export async function runRepl(opts: ReplOptions): Promise<ReplResult> {
       agentOptions.meshSubmitter = buildCliLocalMeshSubmitter({
         model: opts.model,
         cwd,
+        skills: environment.skills,
         permissionMode: fallbackMode,
         getPermissionMode: () =>
           parentRef.agent?.getPermissionMode() ?? fallbackMode,

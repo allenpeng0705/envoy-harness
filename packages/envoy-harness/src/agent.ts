@@ -57,7 +57,13 @@ import {
   policyFromMode,
   readOnlyPolicyPreservingDomainRoots,
 } from "./permissions/policy.js";
-import { expandSandboxPolicyForDomainTool } from "./permissions/domain-access.js";
+import {
+  expandSandboxPolicyForDomainTool,
+  isBrowserDomainTool,
+  isMobileDomainTool,
+} from "./permissions/domain-access.js";
+import { isMobileDeviceAccessAllowed } from "./permissions/mobile-roots.js";
+import { isWebBrowserAccessAllowed } from "./permissions/webdev-roots.js";
 import type { AutoRunPolicy } from "./permissions/auto-run.js";
 import {
   matchPermissionPreset,
@@ -1606,8 +1612,21 @@ export class Agent {
       tools: this.tools,
       session: this.session,
       cwd: this.cwd,
-      ensureDomainAccessForTool: (toolName) => {
-        this.ensureDomainAccessForTool(toolName);
+      getDomainSandboxPolicy: (toolName) => {
+        if (!isBrowserDomainTool(toolName) && !isMobileDomainTool(toolName)) {
+          return undefined;
+        }
+        const live = this.sandboxPolicy;
+        const allowed = isBrowserDomainTool(toolName)
+          ? isWebBrowserAccessAllowed(live)
+          : isMobileDeviceAccessAllowed(live);
+        if (!allowed) return undefined;
+        const scoped = expandSandboxPolicyForDomainTool(live, toolName, this.cwd);
+        // Preserve plan mode's filtering of domain roots by transforming
+        // after expanding, as the previous session-wide expansion did.
+        return modeForcesReadOnly(this.session.getCollaborationMode().kind)
+          ? readOnlyPolicyPreservingDomainRoots(scoped, this.cwd)
+          : scoped;
       },
       getSandboxPolicy: () => {
         // R4.6: plan/review force read-only for bash validators even
@@ -2774,8 +2793,9 @@ export class Agent {
   }
 
   /**
-   * When the model calls `oasis_*` / `browser_*` / `device_*`, expand the
-   * matching writable roots and network bit on the live sandbox policy.
+   * Explicit host action: expand the matching writable roots and network
+   * bit on the live sandbox policy. Model tool calls do not use this;
+   * they receive expanded permissions only for that individual call.
    * Does not rename the permission preset.
    */
   ensureDomainAccessForTool(toolName: string): void {

@@ -23,6 +23,10 @@ export async function createMcpServerTools(): Promise<ToolRegistry> {
     "../../tools/register-domain-tools.js"
   );
   registerDomainBuiltinTools(tools, defaultDomainPacks());
+  const { registerDefaultSkillTools } = await import(
+    "../../skills/default-tools.js"
+  );
+  registerDefaultSkillTools(tools);
   return tools;
 }
 

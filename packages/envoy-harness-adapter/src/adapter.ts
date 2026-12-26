@@ -70,6 +70,7 @@ import {
   InMemorySession,
   installToolPermissionAskHook,
   newSessionId,
+  registerDefaultSkillTools,
   resolveAgentRuntimeConfig,
   ToolRegistry,
   type AskHandler,
@@ -454,6 +455,8 @@ export function defaultBuildAgentFactory(opts: {
    * this returns true. Default: ask for every tool.
    */
   shouldAskTool?: (toolName: string, args?: unknown) => boolean;
+  /** Skill catalog for workers that can read files. Default: project, user, and bundled skills. */
+  skills?: import("@envoymesh/envoy-harness").SkillRegistry;
 }): BuildAgentFn {
   const cwd = opts.cwd ?? process.cwd();
   return ({ skillId, objective, costCeilingUsd, signal }) => {
@@ -494,6 +497,10 @@ export function defaultBuildAgentFactory(opts: {
         }
       }
     }
+    // Narrow mesh tasks (and unknown ones) keep their restricted tool set.
+    const skills = toolNames.has("read_file")
+      ? registerDefaultSkillTools(tools, opts.skills)
+      : undefined;
     const hooks = new HookRegistry();
     const askHandler = opts.getAskHandler?.();
     if (askHandler !== undefined) {
@@ -516,6 +523,7 @@ export function defaultBuildAgentFactory(opts: {
       hooks,
       cwd,
       maxCostUsd: costCeilingUsd,
+      ...(skills !== undefined ? { skills } : {}),
       // v0 set `systemPrompt: objective`, which duplicated the
       // full prompt (execute() also sends it as the user message).
       // The prompt now travels once, as the user message; custom

@@ -191,11 +191,12 @@ export interface ToolExecutorContext {
   /** The cwd. Passed to the tool's `ToolContext`. */
   readonly cwd: string;
   /**
-   * Expand webdev/mobile writable roots + network when the model
-   * selects a domain tool. Optional so isolated executor tests stay
-   * unchanged.
+   * Expanded webdev/mobile policy for this domain tool call only.
+   * Undefined means the tool receives the normal live policy.
    */
-  readonly ensureDomainAccessForTool?: (toolName: string) => void;
+  readonly getDomainSandboxPolicy?: (
+    toolName: string,
+  ) => SandboxPolicy | undefined;
   /**
    * The live sandbox policy. Read at call time so
    * `/sandbox workspace-write` takes effect on the
@@ -908,7 +909,6 @@ export class ToolExecutor {
     }
 
     try {
-      this.ctx.ensureDomainAccessForTool?.(call.name);
       // Per-tool wall-clock budget. `read_file`/`write`/`edit`/`git`
       // declared none, so a stuck filesystem or a hung git could hang the
       // turn forever. See `tool-timeout.ts` for the cooperative-then-bounded
@@ -916,9 +916,12 @@ export class ToolExecutor {
       const timeoutOutcome = await runWithToolTimeout({
         timeoutMs: registeredTool.timeoutMs,
         signal: this.liveAbortSignal(),
-        body: (toolSignal) =>
-          registeredTool.execute(parsed.data, {
-            ...this.escalation.buildToolContext(toolSignal),
+        body: (toolSignal) => {
+          const toolContext = this.escalation.buildToolContext(toolSignal);
+          const domainPolicy = this.ctx.getDomainSandboxPolicy?.(call.name);
+          return registeredTool.execute(parsed.data, {
+            ...toolContext,
+            ...(domainPolicy !== undefined ? { sandboxPolicy: domainPolicy } : {}),
             ...(this.ctx.emitToolOutput !== undefined
               ? {
                   onToolOutput: (stdout: string) =>
@@ -929,7 +932,8 @@ export class ToolExecutor {
                     }),
                 }
               : {}),
-          }),
+          });
+        },
         onTimeout: ({ timeoutMs, abandoned }) => ({
           content: toolFailureMessage(
             abandoned

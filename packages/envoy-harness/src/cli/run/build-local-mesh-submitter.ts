@@ -17,6 +17,7 @@ import {
 export interface BuildCliLocalMeshSubmitterOptions {
   model: ModelAdapter;
   cwd: string;
+  skills?: import("../../skills/registry.js").SkillRegistry;
   permissionMode?: PermissionMode;
   /**
    * Live parent permission at child spawn. When set, children inherit
@@ -54,6 +55,7 @@ export function buildCliLocalMeshSubmitter(
     buildSubagent: defaultBuildSubagentFactory({
       model: options.model,
       cwd: options.cwd,
+      ...(options.skills !== undefined ? { skills: options.skills } : {}),
       permissionMode,
       ...(options.getPermissionMode !== undefined
         ? { getPermissionMode: options.getPermissionMode }

@@ -461,6 +461,7 @@ export async function runAgent(
     agentOptions.meshSubmitter = buildCliLocalMeshSubmitter({
       model,
       cwd,
+      skills: environment.skills,
       permissionMode: fallbackMode,
       getPermissionMode: () =>
         parentRef.agent?.getPermissionMode() ?? fallbackMode,

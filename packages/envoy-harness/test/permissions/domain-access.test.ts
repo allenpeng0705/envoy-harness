@@ -1,6 +1,6 @@
 /**
  * Domain tools are model-selected: default sandbox modes allow them,
- * and the first domain tool call expands writable roots + network.
+ * and each domain tool call receives expanded writable roots + network.
  */
 
 import * as path from "node:path";
@@ -17,6 +17,8 @@ import {
   ToolRegistry,
 } from "../../src/index.js";
 import { HookRegistry } from "../../src/hooks/index.js";
+import type { SandboxPolicy } from "../../src/types.js";
+import type { Tool } from "../../src/tools/types.js";
 import {
   browserNavigateTool,
   setBrowserSessionManager,
@@ -214,7 +216,14 @@ describe("Agent loop selects domain tools without a named preset", () => {
   it("expands network and webdev roots when the model calls browser_navigate", async () => {
     setBrowserSessionManager(mockManager(mockPage()));
     const tools = new ToolRegistry();
-    tools.register(browserNavigateTool);
+    const seen: Array<SandboxPolicy | undefined> = [];
+    tools.register({
+      ...browserNavigateTool,
+      async execute(args, ctx) {
+        seen.push(ctx.sandboxPolicy);
+        return browserNavigateTool.execute(args, ctx);
+      },
+    } as Tool);
     const agent = new Agent({
       model: new FakeModel([
         {
@@ -239,17 +248,24 @@ describe("Agent loop selects domain tools without a named preset", () => {
     expect(agent.sandboxPolicy.networkAccess).toBe(false);
     const result = await agent.run("open the app");
     expect(result.stopReason).toBe("end_turn");
-    expect(agent.sandboxPolicy.networkAccess).toBe(true);
-    expect(agent.sandboxPolicy.writableRoots).toContain(
-      path.join("/tmp/spa", ".next"),
-    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.networkAccess).toBe(true);
+    expect(seen[0]?.writableRoots).toContain(path.join("/tmp/spa", ".next"));
+    expect(agent.sandboxPolicy).toEqual(policyFromMode("workspace-write", "/tmp/spa"));
     expect(agent.getPermissionPreset()).toBeUndefined();
   });
 
   it("lets plan mode inspect a page after expanding domain roots", async () => {
     setBrowserSessionManager(mockManager(mockPage()));
     const tools = new ToolRegistry();
-    tools.register(browserNavigateTool);
+    const seen: Array<SandboxPolicy | undefined> = [];
+    tools.register({
+      ...browserNavigateTool,
+      async execute(args, ctx) {
+        seen.push(ctx.sandboxPolicy);
+        return browserNavigateTool.execute(args, ctx);
+      },
+    } as Tool);
     const agent = new Agent({
       model: new FakeModel([
         {
@@ -283,10 +299,14 @@ describe("Agent loop selects domain tools without a named preset", () => {
       type: "tool_result",
       isError: false,
     });
-    expect(agent.sandboxPolicy.networkAccess).toBe(true);
-    expect(agent.sandboxPolicy.writableRoots).toContain(
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.mode).toBe("read-only");
+    expect(seen[0]?.networkAccess).toBe(true);
+    expect(seen[0]?.writableRoots).toContain(
       path.join("/tmp/spa", "node_modules", ".vite"),
     );
+    expect(seen[0]?.writableRoots).not.toContain(path.join("/tmp/spa", "dist"));
+    expect(agent.sandboxPolicy).toEqual(policyFromMode("workspace-write", "/tmp/spa"));
   });
 
   it("blocks browser tools in review mode without expanding domain roots", async () => {

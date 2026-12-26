@@ -28,7 +28,10 @@ import {
 } from "../../src/tools/builtin/browser/index.js";
 import type { ToolContext } from "../../src/tools/types.js";
 import type { Session } from "../../src/session.js";
-import { loadOasisRuntime } from "../../src/tools/builtin/browser/oasis-runtime-loader.js";
+import {
+  loadOasisBridgeSession,
+  loadOasisRuntime,
+} from "../../src/tools/builtin/browser/oasis-runtime-loader.js";
 
 function webdevCtx(cwd: string, sessionId = "oasis-unit"): ToolContext {
   return {
@@ -132,6 +135,7 @@ describe("oasis_* registration", () => {
 
   it("loads the Oasis runtime from source or dist", async () => {
     const runtime = await loadOasisRuntime();
+    expect(typeof (await loadOasisBridgeSession())).toBe("function");
     expect(typeof runtime.BridgeBrowserSession).toBe("function");
     expect(typeof runtime.NativeOasisSession).toBe("function");
     expect(typeof runtime.markdownToHtml).toBe("function");

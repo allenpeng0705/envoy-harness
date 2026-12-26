@@ -8,7 +8,7 @@ when-to-use: When working on a Vite React project (vite.config), fixing UI bugs 
 
 ## Prerequisites
 
-- Oasis / browser tools are available by default. The first browser tool call expands Vite/Next cache roots and network access.
+- Oasis / browser tools are available by default. Browser tools receive Vite/Next cache roots and network access for that call only. For dev servers and builds, use the `webdev` preset or request sandbox escalation.
 - Oasis ships with envoy-harness (`@oasiswww/browser`). Add `@oasiswww/playwright playwright-core` only when you need the Playwright compatibility tools. Chromium is not used.
 - Long `npm run dev` / builds: prefer `bash` with background jobs / `job_*` / PTY — do not block the turn on the dev server.
 

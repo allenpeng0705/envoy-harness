@@ -8,7 +8,7 @@ when-to-use: When debugging native Swift/Kotlin apps, Xcode schemes, Gradle conn
 
 ## Prerequisites
 
-- `device_*` tools are available by default. The first device tool call expands CoreSimulator / Android SDK roots and network access.
+- `device_*` tools are available by default. Device tools receive CoreSimulator / Android SDK roots and network access for that call only. Use the `mobile` preset to grant these permissions to the whole session.
 - Use jobs/PTY for `xcodebuild` / Gradle — they routinely exceed a single tool timeout.
 
 ## iOS

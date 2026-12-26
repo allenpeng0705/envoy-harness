@@ -42,6 +42,7 @@ export {
   type SkillSummary,
   SkillError,
 } from "./types.js";
+export { registerDefaultSkillTools } from "./default-tools.js";
 export {
   makeSkillListTool,
   makeSkillTool,

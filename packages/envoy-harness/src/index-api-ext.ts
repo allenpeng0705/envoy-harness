@@ -346,6 +346,7 @@ export {
   makeSkillTool,
   parseFrontmatter,
   registerSkillTools,
+  registerDefaultSkillTools,
   renderSkillContent,
   renderSkillCatalog,
   skillCatalogDigest,

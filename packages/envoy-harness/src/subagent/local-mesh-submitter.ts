@@ -46,6 +46,8 @@
  */
 
 import { Agent } from "../agent.js";
+import { registerDefaultSkillTools } from "../skills/default-tools.js";
+import type { SkillRegistry } from "../skills/registry.js";
 import type { RetryPolicy } from "../llm/retry.js";
 import { ALL_BUILTIN_TOOLS } from "../tools/builtin/index.js";
 import { HookRegistry } from "../hooks/index.js";
@@ -258,6 +260,8 @@ export interface DefaultBuildSubagentFactoryOptions {
   retryPolicy?: RetryPolicy;
   /** Working directory. Default: `process.cwd()`. */
   cwd?: string;
+  /** Parent's skill catalog. Default: project, user, and bundled skills. */
+  skills?: SkillRegistry;
   /**
    * Permission mode snapshot. Default: `"read-only"`.
    * Prefer {@link getPermissionMode} when the parent's mode can change
@@ -360,6 +364,7 @@ export function defaultBuildSubagentFactory(
     });
     const tools = new ToolRegistry();
     for (const t of ALL_BUILTIN_TOOLS) tools.register(t);
+    const skills = registerDefaultSkillTools(tools, options.skills);
     const hooks = new HookRegistry();
     const systemPrompt = [
       prefix,
@@ -379,6 +384,7 @@ export function defaultBuildSubagentFactory(
       cwd,
       maxCostUsd: input.costCeilingUsd,
       systemPrompt,
+      skills,
       ...(sandboxPolicy !== undefined ? { sandboxPolicy } : {}),
       ...(options.parentTracer ? { tracer: options.parentTracer } : {}),
       ...(options.parentSessionId ? { subagentOf: options.parentSessionId } : {}),

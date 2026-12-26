@@ -100,8 +100,13 @@ export interface OasisUtil {
   cleanJson(value: unknown): unknown;
 }
 
+export type OasisBridgeSessionConstructor = new (
+  opts: Record<string, unknown>,
+) => OasisBridgeSession;
+
 export interface OasisRuntime {
-  BridgeBrowserSession: new (opts: Record<string, unknown>) => OasisBridgeSession;
+  /** Available after {@link loadOasisBridgeSession} has loaded the optional bridge. */
+  BridgeBrowserSession?: OasisBridgeSessionConstructor;
   NativeOasisSession: new (opts: Record<string, unknown>) => OasisNativeSession;
   runPrint(opts: {
     request: Record<string, unknown>;
@@ -131,9 +136,8 @@ let cached: Promise<OasisRuntime> | undefined;
 export function loadOasisRuntime(): Promise<OasisRuntime> {
   if (cached === undefined) {
     cached = (async () => {
-      const [browser, native, print, visual, markdown, redact, policy, util] =
+      const [native, print, visual, markdown, redact, policy, util] =
         await Promise.all([
-          import(runtimeHref("browser.mjs")),
           import(runtimeHref("native-oasis.mjs")),
           import(runtimeHref("print.mjs")),
           import(runtimeHref("visual-diff.mjs")),
@@ -143,7 +147,6 @@ export function loadOasisRuntime(): Promise<OasisRuntime> {
           import(runtimeHref("util.mjs")),
         ]);
       return {
-        BridgeBrowserSession: browser.BridgeBrowserSession,
         NativeOasisSession: native.NativeOasisSession,
         runPrint: print.runPrint,
         comparePngFiles: visual.comparePngFiles,
@@ -156,4 +159,38 @@ export function loadOasisRuntime(): Promise<OasisRuntime> {
     })();
   }
   return cached;
+}
+
+/**
+ * Playwright is optional. Load its bridge only when a compatibility tool
+ * starts a session, so native Oasis tools work without those packages.
+ * Failed loads are not cached here; the shared runtime stays usable.
+ */
+export async function loadOasisBridgeSession(): Promise<OasisBridgeSessionConstructor> {
+  const href = runtimeHref("browser.mjs");
+  // Check both packages: browser.mjs imports playwright-core, while its
+  // child process imports @oasiswww/playwright.
+  for (const name of ["playwright-core", "@oasiswww/playwright"]) {
+    try {
+      await import(name);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const message = error instanceof Error ? error.message : String(error);
+      if (
+        (code === "MODULE_NOT_FOUND" || code === "ERR_MODULE_NOT_FOUND") &&
+        message.includes(`'${name}'`)
+      ) {
+        throw new Error(
+          `Playwright compatibility needs the optional package ${name}. ` +
+            "Install @oasiswww/playwright and playwright-core, or use oasis_native.",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+  }
+  const browser = await import(href);
+  const runtime = await loadOasisRuntime();
+  runtime.BridgeBrowserSession = browser.BridgeBrowserSession;
+  return browser.BridgeBrowserSession;
 }

@@ -12,6 +12,7 @@ import {
   type OasisToolConfig,
 } from "./oasis-config.js";
 import {
+  loadOasisBridgeSession,
   loadOasisRuntime,
   type OasisBridgeSession,
   type OasisNativeSession,
@@ -180,8 +181,8 @@ class SessionManager {
         `This agent already has ${owned.size} active Oasis session(s); close one or raise maxSessionsPerAgent.`,
       );
     }
-    const runtime = await loadOasisRuntime();
-    const session = new runtime.BridgeBrowserSession({
+    const BridgeBrowserSession = await loadOasisBridgeSession();
+    const session = new BridgeBrowserSession({
       id: opts.sessionId,
       agentKey: opts.agentKey,
       cwd: opts.cwd,

@@ -467,6 +467,7 @@ async function resolveAcpBackend(
                     meshSubmitter: buildCliLocalMeshSubmitter({
                       model,
                       cwd: sessionCwd,
+                      skills: env.skills,
                       permissionMode: sessionMode,
                       getPermissionMode: () =>
                         parentRef.agent?.getPermissionMode() ?? sessionMode,

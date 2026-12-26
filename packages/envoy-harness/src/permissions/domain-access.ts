@@ -1,8 +1,8 @@
 /**
  * Domain tools (`oasis_*` / `browser_*` / `device_*`) are model-selected.
  * Hosts register them on the default catalog; execute-time access follows
- * the live sandbox mode, then the matching writable roots and network
- * bit expand when the model actually calls a domain tool.
+ * the live sandbox mode. The matching writable roots and network bit
+ * expand only in the context of the domain tool call itself.
  */
 
 import type { SandboxPolicy } from "../types.js";
@@ -21,7 +21,7 @@ export function isMobileDomainTool(name: string): boolean {
 }
 
 /**
- * Expand writable roots + network for the domain pack the model just used.
+ * Return a policy with expanded writable roots + network for a domain tool.
  * Named `webdev` / `mobile` presets still apply the same roots at session
  * start; this path covers default workspace-write / plan read-only.
  */

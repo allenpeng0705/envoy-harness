@@ -42,10 +42,12 @@ The `webdev` preset sets:
 ### Running `oasis_*` and `browser_*`
 
 The model may call these tools under `read-only`, `workspace-write`, or
-`danger-full-access`. The first domain tool call expands webdev writable
-roots and sets `networkAccess` so Oasis, Vite/Next caches, and localhost
-work. Direct library callers without a sandbox policy still need
-`ENVOY_WEB_TOOLS=1`.
+`danger-full-access`. Each browser tool call receives webdev writable
+roots and `networkAccess` in its own tool context. The session policy
+stays unchanged, so shell commands and other tools keep their existing
+permissions. Use the `webdev` preset when shell commands also need
+network access and frontend cache roots. Direct library callers without
+a sandbox policy still need `ENVOY_WEB_TOOLS=1`.
 
 `mobile` and `webdev` share sandbox/approval/auto-run axes. Hosts should keep
 the named preset (`Agent.getPermissionPreset` / ACP `get_policy`) rather than
@@ -104,6 +106,10 @@ Playwright sessions are separate; do not mix handles or revisions.
   background, `job_*`, `terminal_*`) — do not block the turn on the server.
 
 ## Skills
+
+The CLI, MCP server, mesh adapter (for tasks that can read files), and
+local sub-agents provide `skill_list` and `skill` to discover and load
+these instructions. Local CLI sub-agents inherit the parent's skill catalog.
 
 Bundled under `packages/envoy-harness/skills/` (package skill root
 `package:envoy`):

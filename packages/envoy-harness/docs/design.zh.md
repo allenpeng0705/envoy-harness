@@ -1823,7 +1823,7 @@ Tools 是类型化的;agent loop 从不调原始函数。每个 tool 有 input s
 | `task` | 派生 sub-agent(mesh-native)| `read-only` | 0.005 |
 | `mcp__*` | MCP tools(桥接;CLI 上 deferred 至 `tool_search`)| per-tool | per-tool |
 
-**目录策略:** 编码核心(`CODING_BUILTIN_TOOLS`)以及 `oasis_*` / `browser_*` / `device_*` 在默认目录中对模型可见。首次调用领域工具时扩展对应可写根与网络。MCP 与 `web_search` / `web_fetch` 在 CLI/ACP 上 deferred,经 `tool_search` 授予。
+**目录策略:** 编码核心(`CODING_BUILTIN_TOOLS`)以及 `oasis_*` / `browser_*` / `device_*` 在默认目录中对模型可见。每次调用领域工具时，仅为该次调用扩展对应可写根与网络。MCP 与 `web_search` / `web_fetch` 在 CLI/ACP 上 deferred,经 `tool_search` 授予。
 
 ### 10.2 git tool(只读)
 

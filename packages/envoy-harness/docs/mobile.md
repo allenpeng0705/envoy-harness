@@ -30,8 +30,9 @@ The `mobile` preset sets:
 
 `device_*` tools are on the default catalog. The model selects them when a
 task needs a simulator or emulator. They run under `read-only`,
-`workspace-write`, or `danger-full-access`. The first `device_*` call expands
-mobile writable roots and sets `networkAccess`. Direct library callers
+`workspace-write`, or `danger-full-access`. Each `device_*` call receives
+mobile writable roots and `networkAccess` in its own tool context.
+The session policy stays unchanged. Direct library callers
 without a sandbox policy still need `ENVOY_MOBILE_TOOLS=1`.
 
 The `mobile` preset remains available when a host wants those roots and

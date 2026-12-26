@@ -1833,7 +1833,7 @@ Tools are typed; the agent loop never calls raw functions. Each tool has an inpu
 | `task` | Spawn a sub-agent (mesh-native) | `read-only` | 0.005 (orchestration) |
 | `mcp__*` | MCP tools (bridged, deferred until `tool_search` on CLI) | per-tool | per-tool |
 
-**Catalog policy:** coding core (`CODING_BUILTIN_TOOLS`) plus `oasis_*` / `browser_*` / `device_*` are model-facing on the default catalog. The first domain tool call expands matching writable roots and network. MCP bridge tools (and `web_search` / `web_fetch`) are deferred on CLI/ACP; enable via `tool_search`.
+**Catalog policy:** coding core (`CODING_BUILTIN_TOOLS`) plus `oasis_*` / `browser_*` / `device_*` are model-facing on the default catalog. Each domain tool call receives matching writable roots and network access for that call only. MCP bridge tools (and `web_search` / `web_fetch`) are deferred on CLI/ACP; enable via `tool_search`.
 
 ### 10.2 The git tool (read-only)
 
