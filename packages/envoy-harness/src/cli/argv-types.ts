@@ -334,6 +334,8 @@ export interface McpParsedArgs {
   help: boolean;
   version: boolean;
   cwd?: string | undefined;
+  oasis?: boolean | undefined;
+  sandbox?: "read-only" | "workspace-write" | "danger-full-access" | undefined;
 }
 
 /** Args for the `tui` subcommand (delegate to envoy-harness-tui). */

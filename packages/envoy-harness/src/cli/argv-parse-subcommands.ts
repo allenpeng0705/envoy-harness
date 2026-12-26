@@ -98,6 +98,19 @@ export function parseMcpArgs(argv: ReadonlyArray<string>): McpParsedArgs {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "mcp") continue;
+    if (arg === "--oasis") {
+      out.oasis = true;
+      continue;
+    }
+    if (arg === "--sandbox") {
+      const next = argv[i + 1];
+      if (next !== "read-only" && next !== "workspace-write" && next !== "danger-full-access") {
+        throw new ArgvError("--sandbox requires read-only, workspace-write, or danger-full-access");
+      }
+      out.sandbox = next;
+      i++;
+      continue;
+    }
     if (arg === "--help") {
       out.help = true;
       continue;
@@ -116,6 +129,9 @@ export function parseMcpArgs(argv: ReadonlyArray<string>): McpParsedArgs {
       continue;
     }
     throw new ArgvError(`unknown flag for mcp subcommand: ${arg}`);
+  }
+  if (out.sandbox !== undefined && !out.oasis) {
+    throw new ArgvError("--sandbox for the mcp subcommand requires --oasis");
   }
   return out;
 }

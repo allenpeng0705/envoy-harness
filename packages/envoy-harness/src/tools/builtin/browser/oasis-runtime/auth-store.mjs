@@ -53,16 +53,30 @@ export function validateStorageState(state) {
 }
 
 export class AuthStore {
-  constructor({ cwd, agentKey }) {
+  constructor({ cwd, agentKey, scope = 'session' }) {
+    if (scope !== 'session' && scope !== 'workspace') {
+      throw new Error('auth scope must be "session" or "workspace"')
+    }
     this.cwd = cwd
     this.agentKey = agentKey
+    this.scope = scope
+  }
+
+  async workspace() {
+    let workspace = path.resolve(this.cwd)
+    try { workspace = await realpath(workspace) } catch {}
+    return workspace
   }
 
   async directory() {
-    let workspace = path.resolve(this.cwd)
-    try { workspace = await realpath(workspace) } catch {}
+    const workspace = await this.workspace()
     const root = process.env.ENVOY_OASIS_AUTH_DIR || path.join(os.homedir(), '.config', 'envoy-harness', 'oasis-auth')
-    const scope = createHash('sha256').update(`${workspace}\0${this.agentKey}`).digest('hex').slice(0, 32)
+    // Absolute workspace paths cannot start with NUL, so shared logins occupy
+    // a separate namespace from existing session-scoped logins.
+    const identity = this.scope === 'workspace'
+      ? `\0workspace\0${workspace}`
+      : `${workspace}\0${this.agentKey}`
+    const scope = createHash('sha256').update(identity).digest('hex').slice(0, 32)
     const dir = path.join(root, scope)
     await mkdir(dir, { recursive: true, mode: 0o700 })
     const info = await lstat(dir)
@@ -80,7 +94,15 @@ export class AuthStore {
     const dir = await this.directory()
     const file = path.join(dir, `${name}.json`)
     const now = Date.now()
-    const record = { version: 1, name, savedAt: now, expiresAt: now + ttlHours * DAY / 24, state }
+    const record = {
+      version: 1,
+      name,
+      savedAt: now,
+      expiresAt: now + ttlHours * DAY / 24,
+      workspace: await this.workspace(),
+      scope: this.scope,
+      state,
+    }
     const temp = path.join(dir, `.${name}.${randomBytes(6).toString('hex')}.tmp`)
     try {
       await writeFile(temp, JSON.stringify(record), { mode: 0o600, flag: 'wx' })
@@ -118,6 +140,16 @@ export class AuthStore {
     }
     validateStorageState(record.state)
     return record
+  }
+
+  /** Load a launch-time login. "workspace:<name>" selects a login shared by this workspace. */
+  async loadForLaunch(value) {
+    if (typeof value !== 'string') throw new Error('options.auth must be a saved authentication name')
+    if (value.startsWith('workspace:')) {
+      return new AuthStore({ cwd: this.cwd, agentKey: this.agentKey, scope: 'workspace' })
+        .load(value.slice('workspace:'.length))
+    }
+    return this.load(value)
   }
 
   async load(name) {

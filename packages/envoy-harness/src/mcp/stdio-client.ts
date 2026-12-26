@@ -298,7 +298,10 @@ export class StdioMcpClient implements McpClient, McpResourceClient {
         );
       }, effectiveTimeout);
       this.pending.set(id, {
-        resolve,
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
         reject: (e) => {
           clearTimeout(timer);
           reject(e);

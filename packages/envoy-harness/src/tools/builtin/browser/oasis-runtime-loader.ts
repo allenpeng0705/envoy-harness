@@ -154,6 +154,7 @@ export interface OasisRuntime {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface OasisAuthStore {
+  loadForLaunch(value: unknown): Promise<{ cookies: Record<string, unknown>[]; origins: unknown[] }>;
   save(name: string, state: unknown, ttlHours?: number): Promise<Record<string, unknown>>;
   load(name: string): Promise<{ cookies: Record<string, unknown>[]; origins: unknown[] }>;
   list(): Promise<Record<string, unknown>[]>;
@@ -161,7 +162,7 @@ export interface OasisAuthStore {
 }
 
 export interface OasisExtensions {
-  AuthStore: new (opts: { cwd: string; agentKey: string }) => OasisAuthStore;
+  AuthStore: new (opts: { cwd: string; agentKey: string; scope?: "session" | "workspace" }) => OasisAuthStore;
   cookieMetadata(cookies?: unknown[]): unknown[];
   validateCookies(cookies: unknown): Record<string, unknown>[];
   prepareNetworkRules(rules: unknown, opts: { cwd: string; allowOutside?: boolean }): Promise<Record<string, unknown>[]>;

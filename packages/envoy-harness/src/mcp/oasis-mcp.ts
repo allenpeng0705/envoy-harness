@@ -12,9 +12,11 @@ import {
 import { loadOasisRuntime } from "../tools/builtin/browser/oasis-runtime-loader.js";
 import { asRecord } from "../tools/builtin/browser/oasis-tool-support.js";
 import { multimodalToolOutput } from "../tools/contract.js";
+import { withExposure } from "../tools/deferred.js";
 import type { Tool, ToolContext, ToolResult } from "../tools/types.js";
 import { mcpResultToMultimodal } from "./bridge.js";
 import { OASIS_MCP_CATALOG } from "./oasis-mcp-catalog.js";
+import { localDevelopmentUrl, startOasisLocalProxy, type OasisLocalProxy } from "./oasis-local-proxy.js";
 import { DefaultMcpClientRegistry } from "./registry.js";
 import { makeMcpResourceTools } from "./resources.js";
 import { jsonSchemaToZod, StdioMcpClient } from "./stdio-client.js";
@@ -26,6 +28,10 @@ interface Entry {
   cwd: string;
   client: Promise<StdioMcpClient>;
   queue: Promise<void>;
+  proxy?: OasisLocalProxy;
+  local: boolean;
+  peer?: Entry;
+  closed?: boolean;
 }
 
 const entries = new Map<string, Entry>();
@@ -47,10 +53,14 @@ function installedOasisBinary(): string {
   return path.resolve(path.dirname(packagePath), bin);
 }
 
-async function startClient(cwd: string, onExit: () => void): Promise<StdioMcpClient> {
+async function startClient(cwd: string, onExit: () => void, proxy?: OasisLocalProxy): Promise<StdioMcpClient> {
   const config = getOasisToolConfig();
   const args = [installedOasisBinary(), "mcp"];
-  if (config.allowPrivateNetwork) args.push("--allow-private-network");
+  if (proxy) {
+    args.push("--allow-private-network", `--proxy=${proxy.url}`);
+  } else if (config.allowPrivateNetwork) {
+    args.push("--allow-private-network");
+  }
   const env: NodeJS.ProcessEnv = { ...process.env, NODE_NO_WARNINGS: "1" };
   delete env.OASIS_ALLOW_PRIVATE_NETWORK;
   const child = spawn(process.execPath, args, {
@@ -90,40 +100,110 @@ async function startClient(cwd: string, onExit: () => void): Promise<StdioMcpCli
   }
 }
 
-function entryFor(ctx: ToolContext): Entry {
+function forgetEntry(entry: Entry): void {
+  const peer = entry.peer;
+  if (entries.get(entry.agentKey) === entry) {
+    if (peer && !peer.closed) entries.set(entry.agentKey, peer);
+    else entries.delete(entry.agentKey);
+  }
+  if (peer && peer.peer === entry) delete peer.peer;
+  delete entry.peer;
+  entry.closed = true;
+}
+
+function entryFor(ctx: ToolContext, local?: boolean): Entry {
   const key = ctx.session.id;
   const existing = entries.get(key);
   if (existing) {
     if (path.resolve(existing.cwd) !== path.resolve(ctx.cwd)) {
       throw new Error("The Oasis MCP session belongs to a different workspace.");
     }
-    return existing;
+    if (local === undefined || existing.local === local) return existing;
+    if (existing.peer && !existing.peer.closed) {
+      entries.set(key, existing.peer);
+      return existing.peer;
+    }
   }
+  const onExit = (): void => {
+    forgetEntry(entry);
+    void entry.client.then((client) => client.close()).catch(() => undefined);
+    void entry.proxy?.close();
+  };
+  const config = getOasisToolConfig();
+  // Use Oasis directly for ordinary browsing: the current Oasis release fails
+  // HTTPS requests through an HTTP proxy. Local development sessions use the
+  // filtering proxy to restrict access to selected loopback servers.
+  const client = !local || config.allowPrivateNetwork
+    ? startClient(ctx.cwd, onExit)
+    : startOasisLocalProxy(config.blockedHostnames).then((proxy) => {
+        entry.proxy = proxy;
+        return startClient(ctx.cwd, onExit, proxy);
+      });
   const entry: Entry = {
     agentKey: key,
     cwd: ctx.cwd,
-    client: startClient(ctx.cwd, () => {
-      if (entries.get(key) === entry) entries.delete(key);
-      void entry.client.then((client) => client.close()).catch(() => undefined);
-    }),
+    client,
     queue: Promise.resolve(),
+    local: local === true && !config.allowPrivateNetwork,
   };
+  if (existing) {
+    entry.peer = existing;
+    existing.peer = entry;
+  }
   entries.set(key, entry);
   entry.client.catch(() => {
-    if (entries.get(key) === entry) entries.delete(key);
+    forgetEntry(entry);
+    void entry.proxy?.close();
   });
   return entry;
 }
 
 async function closeEntry(entry: Entry): Promise<void> {
-  if (entries.get(entry.agentKey) === entry) entries.delete(entry.agentKey);
-  const client = await entry.client.catch(() => undefined);
-  await client?.close();
+  forgetEntry(entry);
+  try {
+    const client = await entry.client.catch(() => undefined);
+    await client?.close();
+  } finally {
+    await entry.proxy?.close();
+  }
 }
 
 export async function closeOasisMcp(agentKey?: string): Promise<void> {
-  const selected = [...entries.values()].filter((entry) => agentKey === undefined || entry.agentKey === agentKey);
-  await Promise.allSettled(selected.map(closeEntry));
+  const selected = new Set<Entry>();
+  for (const entry of entries.values()) {
+    if (agentKey !== undefined && entry.agentKey !== agentKey) continue;
+    selected.add(entry);
+    if (entry.peer) selected.add(entry.peer);
+  }
+  await Promise.allSettled([...selected].map(closeEntry));
+}
+
+const LOCAL_DEVELOPMENT_TOOLS = new Set(["oasis_navigate", "oasis_load_html", "oasis_tabs"]);
+
+function localGrant(name: string, input: unknown, normalize: (value: string) => string): string | undefined {
+  const args = asRecord(input);
+  const requested = args.allowLocalDevelopment;
+  if (requested === undefined || requested === false) return undefined;
+  if (requested !== true) throw new Error("allowLocalDevelopment must be a boolean");
+  if (!LOCAL_DEVELOPMENT_TOOLS.has(name)) {
+    throw new Error(`${name} does not support allowLocalDevelopment`);
+  }
+  if (name === "oasis_tabs" && args.action !== "new") {
+    throw new Error('allowLocalDevelopment requires oasis_tabs action "new"');
+  }
+  const target = name === "oasis_load_html" ? args.baseUrl : args.url;
+  if (typeof target !== "string" || !target.trim()) {
+    throw new Error("allowLocalDevelopment requires a local development URL");
+  }
+  return localDevelopmentUrl(normalize(target)).href;
+}
+
+function sameLocalOrigin(a: string, b: string): boolean {
+  try {
+    return localDevelopmentUrl(a).origin === localDevelopmentUrl(b).origin;
+  } catch {
+    return false;
+  }
 }
 
 export async function validateOasisMcpArgs(
@@ -134,15 +214,33 @@ export async function validateOasisMcpArgs(
   const runtime = await loadOasisRuntime();
   const config = getOasisToolConfig();
   const args = { ...asRecord(input) };
+  const grant = localGrant(name, args, runtime.util.normalizeNavigableUrl);
+  delete args.allowLocalDevelopment;
+  const active = entries.get(ctx.session.id);
+  const existing = active?.local ? active : active?.peer?.local ? active.peer : undefined;
   const checkUrl = (value: unknown): string => {
     if (typeof value !== "string") throw new Error("Oasis MCP URL must be a string");
     const url = runtime.util.normalizeNavigableUrl(value);
-    const verdict = runtime.createOasisRequestPolicy({
-      allowPrivateNetwork: config.allowPrivateNetwork,
+    const policy = {
       blockedHostnames: config.blockedHostnames,
+    };
+    const verdict = runtime.createOasisRequestPolicy({
+      ...policy,
+      allowPrivateNetwork: config.allowPrivateNetwork,
     })({ url });
-    if (verdict !== "allow") throw new Error(typeof verdict === "object" ? verdict.reason : "URL blocked by policy");
-    return url;
+    if (verdict === "allow") return url;
+    if ((grant !== undefined && sameLocalOrigin(url, grant)) || existing?.proxy?.allows(url)) {
+      const localVerdict = runtime.createOasisRequestPolicy({
+        ...policy,
+        allowPrivateNetwork: true,
+      })({ url });
+      if (localVerdict === "allow") return url;
+    }
+    const reason = typeof verdict === "object" ? verdict.reason : "URL blocked by policy";
+    if (LOCAL_DEVELOPMENT_TOOLS.has(name) && reason.startsWith("private host refused")) {
+      throw new Error(`${reason}. For a trusted localhost development server, set allowLocalDevelopment to true.`);
+    }
+    throw new Error(reason);
   };
   if (args.url !== undefined) args.url = checkUrl(args.url);
   if (args.baseUrl !== undefined) args.baseUrl = checkUrl(args.baseUrl);
@@ -206,7 +304,39 @@ async function executeManaged(name: string, input: unknown, ctx: ToolContext): P
       if (!readOnly) throw new Error(`${name} is blocked in read-only mode`);
     }
     if (ctx.abortSignal?.aborted) throw new Error("Oasis MCP operation was aborted");
-    const entry = entryFor(ctx);
+    const runtimeBefore = await loadOasisRuntime();
+    const grant = name === "oasis_scene"
+      ? undefined
+      : localGrant(name, input, runtimeBefore.util.normalizeNavigableUrl);
+    const active = entries.get(ctx.session.id);
+    const localEntry = active?.local ? active : active?.peer?.local ? active.peer : undefined;
+    let selectLocal: boolean | undefined;
+    if (!getOasisToolConfig().allowPrivateNetwork) {
+      const target = name === "oasis_load_html" ? args.baseUrl : args.url;
+      if (grant !== undefined) {
+        selectLocal = true;
+      } else if (
+        (name === "oasis_navigate" || name === "oasis_load_html" || (name === "oasis_tabs" && args.action === "new")) &&
+        typeof target === "string"
+      ) {
+        if (localEntry?.proxy?.allows(target)) selectLocal = true;
+        else if (active?.local) selectLocal = false;
+      }
+      if (typeof args.tabId === "string") {
+        if (args.tabId.startsWith("local-")) {
+          if (selectLocal === false) throw new Error("This local tab cannot open a public website through the local development connection. Open the website in a new tab.");
+          selectLocal = true;
+          args.tabId = args.tabId.slice("local-".length);
+        } else if (selectLocal === true && active && !active.local && args.tabId) {
+          throw new Error("Open the local development server in a new tab with oasis_tabs, or omit tabId.");
+        } else if (selectLocal === undefined && active?.local && active.peer && !active.peer.closed) {
+          selectLocal = false;
+        } else if (selectLocal === true && active?.local) {
+          throw new Error(`Unknown local tabId "${args.tabId}". Use the local tab ID returned by the local development session.`);
+        }
+      }
+    }
+    const entry = entryFor(ctx, selectLocal);
     const previous = entry.queue;
     let release!: () => void;
     entry.queue = new Promise<void>((resolve) => { release = resolve; });
@@ -217,6 +347,13 @@ async function executeManaged(name: string, input: unknown, ctx: ToolContext): P
       ctx.abortSignal?.addEventListener("abort", abort, { once: true });
       const client = await entry.client;
       const runtime = await loadOasisRuntime();
+      if (name !== "oasis_scene") {
+        const grant = localGrant(name, input, runtime.util.normalizeNavigableUrl);
+        if (grant !== undefined && !getOasisToolConfig().allowPrivateNetwork) {
+          if (!entry.proxy) throw new Error("Local development access is unavailable in this Oasis MCP session.");
+          entry.proxy.allow(grant);
+        }
+      }
       if (name === "oasis_scene") {
         const registry = new DefaultMcpClientRegistry();
         registry.register(client);
@@ -242,9 +379,21 @@ async function executeManaged(name: string, input: unknown, ctx: ToolContext): P
             if (args.action === "get") text = "[Cookie response omitted because it could not be redacted.]";
           }
         }
+        if (entry.local) {
+          text = text.replace(
+            /("(?:tabId|activeTabId|closedTabId)"\s*:\s*")(tab-\d+)(")/gu,
+            "$1local-$2$3",
+          );
+        }
         return { ...block, text: String(runtime.ext.sanitize(text)) };
       });
       if (ctx.abortSignal?.aborted) throw new Error("Oasis MCP operation was aborted");
+      if (entry.local && grant !== undefined) {
+        content.push({
+          type: "text",
+          text: "Local development pages use a separate browser session. Public websites opened without allowLocalDevelopment use the default browser session.",
+        });
+      }
       return {
         content: mcpResultToMultimodal({ ...result, content }),
         ...(result.isError ? { isError: true } : {}),
@@ -259,11 +408,30 @@ async function executeManaged(name: string, input: unknown, ctx: ToolContext): P
   }
 }
 
+export function oasisMcpInputSchema(
+  definition: (typeof OASIS_MCP_CATALOG)[number],
+): Record<string, unknown> {
+  if (!LOCAL_DEVELOPMENT_TOOLS.has(definition.name)) return definition.inputSchema;
+  const properties = (definition.inputSchema.properties ?? {}) as Record<string, unknown>;
+  return {
+    ...definition.inputSchema,
+    properties: {
+      ...properties,
+      allowLocalDevelopment: {
+        type: "boolean",
+        description:
+          "Allow only the trusted localhost development server named by this call's URL or baseUrl. " +
+          "Access lasts for this MCP browser session. Other local and private addresses remain blocked.",
+      },
+    },
+  };
+}
+
 export function makeOasisMcpTools(): Tool[] {
   const tools: Tool[] = OASIS_MCP_CATALOG.map((definition) => ({
     name: `mcp__${OASIS_MCP_SERVER_NAME}__${definition.name}`,
     description: `Optional official Oasis MCP server. ${definition.description}`,
-    parameters: jsonSchemaToZod(definition.inputSchema),
+    parameters: jsonSchemaToZod(oasisMcpInputSchema(definition)),
     output: multimodalToolOutput,
     timeoutMs: 90_000,
     isConcurrencySafe: () => false,
@@ -286,6 +454,10 @@ export function registerOasisMcpTools(tools: {
   has(name: string): boolean;
 }): void {
   for (const tool of makeOasisMcpTools()) {
-    if (!tools.has(tool.name)) tools.register(tool);
+    if (!tools.has(tool.name)) {
+      tools.register(
+        process.env.ENVOY_OASIS_MCP_DEFERRED === "1" ? withExposure(tool, "deferred") : tool,
+      );
+    }
   }
 }

@@ -204,7 +204,7 @@ export async function executePlaywrightExtension(session, action, params = {}) {
   const o = params.options ?? {}
   const page = session.page
   const context = session.context
-  const store = () => new AuthStore({ cwd: session.cwd, agentKey: session.agentKey })
+  const store = () => new AuthStore({ cwd: session.cwd, agentKey: session.agentKey, scope: o.scope ?? 'session' })
 
   switch (action) {
     case 'accessibility': {

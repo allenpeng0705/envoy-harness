@@ -12,6 +12,8 @@ Load `oasis-browser` first. Use this skill for **authenticated dashboards, persi
 
 Save cookies and localStorage with `oasis_native action=auth params={operation:"save",name:"acme",ttlHours:24}`. The harness stores this state outside the workspace, scoped to the current workspace and agent. Open another session with `options.auth: "acme"`.
 
+When the user asks to reuse a login in later conversations, save it with `params={operation:"save",name:"acme",scope:"workspace"}`. Other conversations in the same workspace can restore it with `params={operation:"restore",name:"acme",scope:"workspace"}` or open a browser with `options.auth:"workspace:acme"`. Delete it with `params={operation:"delete",name:"acme",scope:"workspace"}`. Keep the default session scope unless the user requests sharing.
+
 Use `oasis_native action=auth params={operation:"transfer",targetSessionId:"other"}` to copy authentication to another native session; add `targetTool:"browser"` for Playwright. The `serve` backend restores cookies only; pass `cookiesOnly:true` when transferring state that also contains localStorage. Use a persistent `profileDir` when the application stores login data in IndexedDB.
 
 List cookie metadata with `operation:"cookies"` and delete saved state with `operation:"delete"`.

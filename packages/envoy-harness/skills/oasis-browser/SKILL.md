@@ -37,6 +37,14 @@ For task-specific playbooks, load one of these after this skill:
 
 Use `oasis_browser` or `browser_*` only when the task needs Playwright compatibility.
 
+## Optional official Oasis MCP tools
+
+When the host enables them, the official Oasis MCP tools are named `mcp__oasis__oasis_*`. Use them when the user specifically requests the Oasis MCP interface. If they are not visible, search for `mcp__oasis__` with `tool_search`.
+
+These tools have their own browser session. Keep a workflow within one tool set; do not mix their tabs, handles, or revisions with `oasis_native` or Playwright. Use `oasis_native` for reactive watchers, network mocking, saved authentication, and the live viewer.
+
+To open a trusted local development server through MCP, call `mcp__oasis__oasis_navigate` with `{"url":"http://localhost:5173","allowLocalDevelopment":true}`. This grants access only to that loopback host and port. Local development pages use a separate session, and their tab IDs start with `local-`. If a local development page needs public HTTPS resources, use `oasis_native`.
+
 ## Playwright compatibility actions
 
 The following `oasis_browser` actions remain available for Playwright sessions.

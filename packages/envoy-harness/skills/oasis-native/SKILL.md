@@ -13,7 +13,7 @@ Load `oasis-browser` first. Use this skill for the **default Oasis loop**. The m
 
 Set `options.backend` to `"sdk"`, `"serve"`, or `"auto"` when launching. `auto` chooses `serve` for `options.locale`, `options.timezone`, or `options.capability: "canvas"`, and otherwise uses the host default. A session keeps its backend until it closes. Transfer saved authentication if you need to move to another backend.
 
-`oasis_native`, `oasis_browser`, and `browser_*` use separate sessions. Playwright remains available for compatibility.
+`oasis_native`, `oasis_browser`, and `browser_*` use separate sessions. Playwright remains available for compatibility. The optional `mcp__oasis__*` tools also use separate sessions; see `oasis-browser` for when to use them.
 
 ## Extended actions
 

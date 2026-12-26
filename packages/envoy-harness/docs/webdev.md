@@ -117,6 +117,7 @@ Playwright sessions are separate; do not mix handles or revisions.
 | `ENVOY_OASIS_PRINT_POOL=0` | Use dedicated processes for printing |
 | `ENVOY_OASIS_AUTH_DIR=<directory>` | Change where saved authentication is stored; default `~/.config/envoy-harness/oasis-auth` |
 | `ENVOY_OASIS_MCP=1` | Register the optional official Oasis MCP tools as `mcp__oasis__*`; restart the host to register them |
+| `ENVOY_OASIS_MCP_DEFERRED=1` | With `ENVOY_OASIS_MCP=1`, make the official MCP tools discoverable through `tool_search`, keeping `oasis_native` as the default |
 
 Library hosts can call `configureOasisTools()` to set `nativeBackend`,
 `maxTotalNativeSessions`, `maxNativeSessionsPerAgent`, `idleSessionTimeoutMs`,

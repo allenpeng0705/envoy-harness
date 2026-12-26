@@ -253,7 +253,7 @@ export const BROWSER_OPTION_KEYS: Record<OasisBrowserAction, ReadonlySet<string>
     network: new Set(["operation", "rules", "id"]),
     dialogs: new Set(["operation", "accept", "promptText", "once", "type"]),
     events: new Set(["cursor", "types", "level", "contains", "limit", "clear"]),
-    auth: new Set(["operation", "name", "cookies", "urls", "ttlHours"]),
+    auth: new Set(["operation", "name", "cookies", "urls", "ttlHours", "scope"]),
     emulate: new Set(["viewport", "colorScheme", "media", "reducedMotion", "timezone", "locale", "userAgent"]),
     pages: new Set(["operation", "page", "context"]),
     server: new Set(["operation"]),

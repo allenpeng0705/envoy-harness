@@ -148,7 +148,7 @@ export const oasisBrowserTool: Tool<typeof browserParams> = {
         });
         if (options.auth !== undefined) {
           if (typeof options.auth !== "string") throw new Error("options.auth must be a saved authentication name");
-          launchOptions.storageState = await new runtime.ext.AuthStore({ cwd, agentKey: key }).load(options.auth);
+          launchOptions.storageState = await new runtime.ext.AuthStore({ cwd, agentKey: key }).loadForLaunch(options.auth);
         }
         return launchOptions;
       };
@@ -310,7 +310,7 @@ export async function runOasisCapture(opts: {
   }
   if (options.auth !== undefined) {
     if (typeof options.auth !== "string") throw new Error("options.auth must be a saved authentication name");
-    request.storageState = await new runtime.ext.AuthStore({ cwd: opts.ctx.cwd, agentKey: key }).load(options.auth);
+    request.storageState = await new runtime.ext.AuthStore({ cwd: opts.ctx.cwd, agentKey: key }).loadForLaunch(options.auth);
   }
   if (options.useEnvProxy !== undefined) {
     request.useEnvProxy = runtime.util.optionalBoolean(options.useEnvProxy, "options.useEnvProxy");

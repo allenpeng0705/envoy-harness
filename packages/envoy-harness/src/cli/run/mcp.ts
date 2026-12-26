@@ -34,6 +34,15 @@ export async function runMcpServerDispatch(
   parsed: Extract<ParsedArgs, { subcommand: "mcp" }>,
   stdout: NodeJS.WritableStream,
 ): Promise<RunResult> {
+  if (parsed.oasis) {
+    const { runExternalOasisMcpServer } = await import("../../mcp/oasis-external-server.js");
+    await runExternalOasisMcpServer({
+      cwd: parsed.cwd ?? process.cwd(),
+      mode: parsed.sandbox ?? "read-only",
+      output: stdout,
+    });
+    return makeEmptyRunResult();
+  }
   const tools = await createMcpServerTools();
   const cwd = parsed.cwd ?? process.cwd();
   const session = new InMemorySession("mcp-server", {

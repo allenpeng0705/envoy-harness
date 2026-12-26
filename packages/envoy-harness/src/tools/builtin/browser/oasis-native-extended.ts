@@ -159,6 +159,9 @@ const SCHEMAS: Partial<Record<OasisNativeAction, z.ZodTypeAny>> = {
     targetSessionId: nonempty.optional(),
     targetTool: z.enum(["native", "browser"]).optional(),
     cookiesOnly: z.boolean().optional(),
+    scope: z.enum(["session", "workspace"]).optional().describe(
+      "session: only this conversation (default). workspace: share with other conversations in this workspace; use only when the user asks to reuse the login.",
+    ),
   }).strict(),
   export: z.object({
     format: format.optional(),
@@ -543,7 +546,7 @@ async function launch(
   let storageState = initial?.storageState;
   if (options.auth !== undefined) {
     if (typeof options.auth !== "string") throw new Error("options.auth must be a saved authentication name");
-    storageState = await new runtime.ext.AuthStore({ cwd: ctx.cwd, agentKey: key }).load(options.auth);
+    storageState = await new runtime.ext.AuthStore({ cwd: ctx.cwd, agentKey: key }).loadForLaunch(options.auth);
   }
   let warning: string | undefined;
   if (storageState !== undefined) {
@@ -1162,14 +1165,23 @@ async function executeExtended(env: Env, session: OasisNativeSession, args: Nati
       return success(await invoke(session, "dialogs", dialogSchema.parse(rule)));
     }
     case "auth": {
-      const store = new runtime.ext.AuthStore({ cwd: ctx.cwd, agentKey: key });
+      const store = new runtime.ext.AuthStore({
+        cwd: ctx.cwd,
+        agentKey: key,
+        scope: p.scope === "workspace" ? "workspace" : "session",
+      });
       const operation = String(p.operation ?? "list");
       const name = (): string => {
         if (typeof p.name !== "string") throw new Error(`auth ${operation} requires params.name`);
         return p.name;
       };
       switch (operation) {
-        case "list": return success({ saved: await store.list() });
+        case "list": {
+          const saved = await store.list();
+          if (p.scope !== undefined) return success({ saved });
+          const shared = await new runtime.ext.AuthStore({ cwd: ctx.cwd, agentKey: key, scope: "workspace" }).list();
+          return success({ saved, ...(shared.length ? { shared } : {}) });
+        }
         case "cookies": {
           const result = await invoke(session, "cookies_get", p.urls === undefined ? {} : { urls: p.urls });
           return success({ cookies: runtime.ext.cookieMetadata((result.cookies ?? []) as unknown[]) });
@@ -1451,11 +1463,21 @@ export const oasisNativeTool: Tool<typeof oasisNativeParams> = {
             (action === "auth" && ["list", "delete"].includes(String(params.operation ?? "list"))) &&
             !session
           ) {
-            const store = new runtime.ext.AuthStore({ cwd: ctx.cwd, agentKey: key });
+            const store = new runtime.ext.AuthStore({
+              cwd: ctx.cwd,
+              agentKey: key,
+              scope: params.scope === "workspace" ? "workspace" : "session",
+            });
             if (params.operation === "delete") {
               if (typeof params.name !== "string") throw new Error("auth delete requires params.name");
               result = { ok: true, result: await store.delete(params.name) };
-            } else result = { ok: true, result: { saved: await store.list() } };
+            } else {
+              const saved = await store.list();
+              const shared = params.scope === undefined
+                ? await new runtime.ext.AuthStore({ cwd: ctx.cwd, agentKey: key, scope: "workspace" }).list()
+                : [];
+              result = { ok: true, result: { saved, ...(shared.length ? { shared } : {}) } };
+            }
           } else if (action === "launch" || action === "open") {
             if (session?.dead) {
               await manager.close(key, sessionId);
