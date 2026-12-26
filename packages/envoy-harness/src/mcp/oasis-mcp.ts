@@ -288,6 +288,86 @@ function redactCookieResult(value: unknown): unknown {
   return out;
 }
 
+async function listCombinedTabs(active: Entry, peer: Entry, ctx: ToolContext): Promise<ToolResult> {
+  const sessions = [active, peer].sort((a, b) => Number(a.local) - Number(b.local));
+  // Reserve both queues before waiting so concurrent listings cannot deadlock.
+  const releases: Array<() => void> = [];
+  const previous = sessions.map((entry) => {
+    const pending = entry.queue;
+    entry.queue = new Promise<void>((resolve) => { releases.push(resolve); });
+    return pending;
+  });
+  const abort = () => {
+    for (const entry of sessions) void closeEntry(entry).catch(() => undefined);
+  };
+  try {
+    await Promise.all(previous);
+    if (ctx.abortSignal?.aborted) throw new Error("Oasis MCP operation was aborted");
+    ctx.abortSignal?.addEventListener("abort", abort, { once: true });
+    const runtime = await loadOasisRuntime();
+    // Hold both queues until every request finishes, including when one fails.
+    const settled = await Promise.allSettled(sessions.map(async (entry) => {
+      const client = await entry.client;
+      return client.callTool("oasis_tabs", { action: "list" });
+    }));
+    if (ctx.abortSignal?.aborted) throw new Error("Oasis MCP operation was aborted");
+    const results = settled.map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
+    const failed = results.find((result) => result.isError);
+    if (failed) {
+      return {
+        content: mcpResultToMultimodal({
+          ...failed,
+          content: failed.content.map((block) =>
+            (block.type === "text" || (block.type === "resource" && typeof block.text === "string"))
+              ? { ...block, text: String(runtime.ext.sanitize(block.text)) }
+              : block),
+        }),
+        isError: true,
+        meta: { mcp: { server: OASIS_MCP_SERVER_NAME, tool: "oasis_tabs" } },
+      };
+    }
+    const current = entries.get(ctx.session.id) ?? active;
+    let activeTabId: string | null = null;
+    const tabs: Record<string, unknown>[] = [];
+    for (const [index, entry] of sessions.entries()) {
+      const text = mcpResultToMultimodal(results[index]!).text;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = asRecord(JSON.parse(text));
+      } catch {
+        throw new Error("Oasis returned an unreadable tab list.");
+      }
+      if (!Array.isArray(parsed.tabs)) throw new Error("Oasis returned an unreadable tab list.");
+      const identify = (id: string): string => entry.local ? `local-${id}` : id;
+      if (entry === current && typeof parsed.activeTabId === "string") {
+        activeTabId = identify(parsed.activeTabId);
+      }
+      for (const value of parsed.tabs) {
+        const tab = asRecord(value);
+        if (typeof tab.tabId !== "string") throw new Error("Oasis returned an unreadable tab list.");
+        tabs.push({
+          ...tab,
+          tabId: identify(tab.tabId),
+          active: entry === current && tab.active === true,
+        });
+      }
+    }
+    return {
+      content: {
+        text: String(runtime.ext.sanitize(JSON.stringify({ activeTabId, tabs }, null, 2))),
+        images: [],
+      },
+      meta: { mcp: { server: OASIS_MCP_SERVER_NAME, tool: "oasis_tabs" } },
+    };
+  } finally {
+    ctx.abortSignal?.removeEventListener("abort", abort);
+    for (const release of releases) release();
+  }
+}
+
 async function executeManaged(name: string, input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const denied = requireBrowserAccess(ctx);
   if (denied) return denied;
@@ -310,6 +390,10 @@ async function executeManaged(name: string, input: unknown, ctx: ToolContext): P
       : localGrant(name, input, runtimeBefore.util.normalizeNavigableUrl);
     const active = entries.get(ctx.session.id);
     const localEntry = active?.local ? active : active?.peer?.local ? active.peer : undefined;
+    if (name === "oasis_tabs" && args.action === "list" && active?.peer && !active.peer.closed) {
+      entryFor(ctx); // Verify that the existing sessions belong to this workspace.
+      return await listCombinedTabs(active, active.peer, ctx);
+    }
     let selectLocal: boolean | undefined;
     if (!getOasisToolConfig().allowPrivateNetwork) {
       const target = name === "oasis_load_html" ? args.baseUrl : args.url;
@@ -321,15 +405,23 @@ async function executeManaged(name: string, input: unknown, ctx: ToolContext): P
       ) {
         if (localEntry?.proxy?.allows(target)) selectLocal = true;
         else if (active?.local) selectLocal = false;
+      } else if (
+        active?.local &&
+        (name === "oasis_load_html" || (name === "oasis_tabs" && args.action === "new"))
+      ) {
+        // Pages without a URL use the default session unless a tab is named.
+        selectLocal = false;
       }
       if (typeof args.tabId === "string") {
         if (args.tabId.startsWith("local-")) {
-          if (selectLocal === false) throw new Error("This local tab cannot open a public website through the local development connection. Open the website in a new tab.");
+          if (selectLocal === false && typeof target === "string") throw new Error("This local tab cannot open a public website through the local development connection. Open the website in a new tab.");
           selectLocal = true;
           args.tabId = args.tabId.slice("local-".length);
         } else if (selectLocal === true && active && !active.local && args.tabId) {
           throw new Error("Open the local development server in a new tab with oasis_tabs, or omit tabId.");
-        } else if (selectLocal === undefined && active?.local && active.peer && !active.peer.closed) {
+        } else if (selectLocal === undefined && active?.local) {
+          // Unprefixed IDs belong to the default session, even when only the
+          // local development session has been started.
           selectLocal = false;
         } else if (selectLocal === true && active?.local) {
           throw new Error(`Unknown local tabId "${args.tabId}". Use the local tab ID returned by the local development session.`);

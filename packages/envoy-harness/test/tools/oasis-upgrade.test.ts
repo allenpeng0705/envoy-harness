@@ -218,6 +218,84 @@ describe("Oasis local development proxy", () => {
   }, 60_000);
 });
 
+describe("Oasis MCP session routing", () => {
+  it("keeps unspecified HTML and new tabs in the default session and lists both sessions", async () => {
+    const dev = await serve("Local page to preserve");
+    const tools = makeOasisMcpTools();
+    const ctx = context();
+    const run = (name: string, args: unknown = {}, c = ctx) =>
+      tools.find((tool) => tool.name === `mcp__oasis__${name}`)!.execute(args as never, c);
+    const list = async (c = ctx): Promise<{ activeTabId: string | null; tabs: Array<{ tabId: string; active: boolean; title: string }> }> => {
+      const result = await run("oasis_tabs", { action: "list" }, c);
+      expect(result.isError, text(result)).not.toBe(true);
+      return JSON.parse((result.content as { text: string }).text);
+    };
+
+    const local = await run("oasis_navigate", { url: dev.url, allowLocalDevelopment: true });
+    expect(local.isError, text(local)).not.toBe(true);
+    expect((await list()).tabs.map((tab) => tab.tabId)).toEqual(["local-tab-1"]);
+
+    // An unprefixed ID must never close a local development tab.
+    await run("oasis_tabs", { action: "close", tabId: "tab-1" });
+    expect(text(await run("oasis_observe", { tabId: "local-tab-1" }))).toContain("Local page to preserve");
+
+    const html = await run("oasis_load_html", { html: "<!doctype html><title>Default HTML</title><h1>Default HTML</h1>" });
+    expect(html.isError, text(html)).not.toBe(true);
+    expect(text(await run("oasis_observe"))).toContain("Default HTML");
+    expect(text(await run("oasis_observe", { tabId: "local-tab-1" }))).toContain("Local page to preserve");
+
+    const localList = await list(context("first", "read-only"));
+    expect(localList.activeTabId).toBe("local-tab-1");
+    expect(localList.tabs.filter((tab) => tab.active).map((tab) => tab.tabId)).toEqual(["local-tab-1"]);
+    expect(localList.tabs.map((tab) => tab.title)).toContain("Default HTML");
+    expect(localList.tabs.map((tab) => tab.tabId)).toContain("local-tab-1");
+
+    const blank = await run("oasis_tabs", { action: "new" });
+    expect(blank.isError, text(blank)).not.toBe(true);
+    const blankId = JSON.parse((blank.content as { text: string }).text).tabId as string;
+    expect(blankId).toMatch(/^tab-\d+$/u);
+    const defaultList = await list();
+    expect(defaultList.activeTabId).toBe(blankId);
+    expect(defaultList.tabs.filter((tab) => tab.active).map((tab) => tab.tabId)).toEqual([blankId]);
+    expect(defaultList.tabs.map((tab) => tab.tabId)).toContain("local-tab-1");
+
+    const explicit = await run("oasis_load_html", {
+      html: "<!doctype html><h1>Explicit local replacement</h1>",
+      tabId: "local-tab-1",
+    });
+    expect(explicit.isError, text(explicit)).not.toBe(true);
+    expect(text(await run("oasis_observe", { tabId: "local-tab-1" }))).toContain("Explicit local replacement");
+
+    const based = await run("oasis_load_html", {
+      html: "<!doctype html><h1>Local base URL</h1>",
+      baseUrl: dev.url,
+      tabId: "local-tab-1",
+    });
+    expect(based.isError, text(based)).not.toBe(true);
+    expect(text(await run("oasis_observe"))).toContain("Local base URL");
+
+    const [first, second] = await Promise.all([list(), list()]);
+    expect(first).toEqual(second);
+  }, 60_000);
+
+  it.each(["oasis_load_html", "oasis_tabs"])("starts the default session for %s after only local browsing", async (name) => {
+    const dev = await serve("Only local page");
+    const tools = makeOasisMcpTools();
+    const ctx = context();
+    const run = (tool: string, args: unknown = {}) =>
+      tools.find((candidate) => candidate.name === `mcp__oasis__${tool}`)!.execute(args as never, ctx);
+    expect((await run("oasis_navigate", { url: dev.url, allowLocalDevelopment: true })).isError).not.toBe(true);
+    const result = name === "oasis_load_html"
+      ? await run(name, { html: "<!doctype html><h1>Separate HTML</h1>" })
+      : await run(name, { action: "new" });
+    expect(result.isError, text(result)).not.toBe(true);
+    const listed = await run("oasis_tabs", { action: "list" });
+    const tabs = JSON.parse((listed.content as { text: string }).text).tabs as Array<{ tabId: string }>;
+    expect(tabs.map((tab) => tab.tabId).sort()).toEqual(["local-tab-1", "tab-1"]);
+    expect(text(await run("oasis_observe", { tabId: "local-tab-1" }))).toContain("Only local page");
+  }, 60_000);
+});
+
 describe("Oasis MCP discovery", () => {
   it("defers additional tools only when requested", () => {
     const collect = () => {

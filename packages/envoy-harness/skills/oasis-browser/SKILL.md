@@ -43,7 +43,7 @@ When the host enables them, the official Oasis MCP tools are named `mcp__oasis__
 
 These tools have their own browser session. Keep a workflow within one tool set; do not mix their tabs, handles, or revisions with `oasis_native` or Playwright. Use `oasis_native` for reactive watchers, network mocking, saved authentication, and the live viewer.
 
-To open a trusted local development server through MCP, call `mcp__oasis__oasis_navigate` with `{"url":"http://localhost:5173","allowLocalDevelopment":true}`. This grants access only to that loopback host and port. Local development pages use a separate session, and their tab IDs start with `local-`. If a local development page needs public HTTPS resources, use `oasis_native`.
+To open a trusted local development server through MCP, call `mcp__oasis__oasis_navigate` with `{"url":"http://localhost:5173","allowLocalDevelopment":true}`. This grants access only to that loopback host and port. Local development pages use a separate session, and their tab IDs start with `local-`. Listing tabs with `mcp__oasis__oasis_tabs` returns tabs from both sessions. Loading HTML without `baseUrl`, or opening a new tab without a URL, uses the default session unless you specify a local `tabId`. If a local development page needs public HTTPS resources, use `oasis_native`.
 
 ## Playwright compatibility actions
 
