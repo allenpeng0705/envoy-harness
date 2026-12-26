@@ -430,6 +430,30 @@ live("oasis live tools", () => {
         ({ parsed } = await run({ action: "downloads" }));
         expect(parsed.ok, String(parsed.text)).toBe(true);
 
+        ({ parsed } = await run({ action: "open", url: server.url }));
+        expect(parsed.ok, String(parsed.text)).toBe(true);
+        const extensions: Array<Record<string, unknown>> = [
+          { action: "accessibility" },
+          { action: "locator", options: { locator: { role: "button", name: "Go" }, operation: "click" } },
+          { action: "network", options: { operation: "set", rules: [
+            { id: "mock", action: "fulfill", url: `${server.url}mock`, status: 200, body: "mocked" },
+          ] } },
+          { action: "dialogs", options: { operation: "set", accept: false } },
+          { action: "events", options: { limit: 20 } },
+          { action: "auth", options: { operation: "cookies" } },
+          { action: "emulate", options: { viewport: { width: 640, height: 480 }, colorScheme: "dark" } },
+          { action: "pages", options: { operation: "create" }, url: server.url },
+        ];
+        for (const extension of extensions) {
+          const response = await run(extension);
+          expect(response.parsed.ok, `${String(extension.action)}: ${JSON.stringify(response.result.content)}`).toBe(true);
+        }
+        ({ parsed } = await run({ action: "server", options: { operation: "show" } }));
+        expect(parsed.ok).toBe(false);
+        expect(String(parsed.text)).toMatch(/disabled/u);
+        ({ parsed } = await run({ action: "pages", options: { operation: "close" } }));
+        expect(parsed.ok, String(parsed.text)).toBe(true);
+
         ({ parsed } = await run({ action: "status" }));
         expect(parsed.ok, String(parsed.text)).toBe(true);
 
@@ -541,9 +565,9 @@ live("oasis live tools", () => {
     60_000,
   );
 
-  it(
-    "covers oasis_native actions and all 22 Oasis.* methods",
-    async () => {
+  it.each(["serve", "sdk"] as const)(
+    "covers oasis_native actions and Oasis.* methods on %s",
+    async (backend) => {
       const server = await startServer((req, res) => {
         if (req.url === "/download") {
           res.writeHead(200, {
@@ -578,6 +602,17 @@ live("oasis live tools", () => {
           method,
           params,
         });
+        const serveOnly = [
+          "Oasis.clickPoint",
+          "Oasis.stroke",
+          "Oasis.strokeBatch",
+          "Oasis.setDownloadBehavior",
+        ];
+        if (backend === "sdk" && serveOnly.includes(method)) {
+          expect(result.isError, String(result.content)).toBe(true);
+          expect(JSON.stringify(result.content)).toContain("serve");
+          return { ok: true, text: "unsupported method correctly rejected" };
+        }
         return parseResult(result.content);
       };
       const firstMatch = (
@@ -595,7 +630,7 @@ live("oasis live tools", () => {
               action: "launch",
               url: server.url,
               sessionId: "native",
-              options: { allowPrivateNetwork: true },
+              options: { allowPrivateNetwork: true, backend },
             })
           ).content,
         );
@@ -906,7 +941,11 @@ live("oasis live tools", () => {
               action: "capture",
               sessionId: "native",
               path: "page-grid.png",
-              params: { fullDocument: true, grid: "10x10", scale: 0.5 },
+              params: {
+                fullDocument: true,
+                ...(backend === "serve" ? { grid: "10x10" } : {}),
+                scale: 0.5,
+              },
             })
           ).content,
         );
@@ -942,7 +981,7 @@ live("oasis live tools", () => {
               action: "open",
               url: server.url,
               sessionId: "native",
-              options: { allowPrivateNetwork: true },
+              options: { allowPrivateNetwork: true, backend },
             })
           ).content,
         );

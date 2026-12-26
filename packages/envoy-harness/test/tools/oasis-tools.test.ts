@@ -105,6 +105,7 @@ describe("oasis_* registration", () => {
     expect(names).toEqual([
       "oasis_native",
       "oasis_print",
+      "oasis_batch",
       "oasis_visual_diff",
       "oasis_markdown_pdf",
       "oasis_browser",
@@ -121,6 +122,7 @@ describe("oasis_* registration", () => {
     expect(OASIS_TOOLS.map((t) => t.name)).toEqual([
       "oasis_native",
       "oasis_print",
+      "oasis_batch",
       "oasis_visual_diff",
       "oasis_markdown_pdf",
       "oasis_browser",
@@ -172,6 +174,15 @@ describe("oasis_* registration", () => {
       "downloads",
       "status",
       "close",
+      "accessibility",
+      "locator",
+      "network",
+      "dialogs",
+      "events",
+      "auth",
+      "emulate",
+      "pages",
+      "server",
     ]);
     expect([...OASIS_PRINT_FORMATS]).toEqual([
       "pdf",
@@ -189,6 +200,24 @@ describe("oasis_* registration", () => {
       "call",
       "status",
       "close",
+      "load_html",
+      "history",
+      "events",
+      "watch",
+      "wait",
+      "act",
+      "frames",
+      "eval",
+      "html",
+      "configure",
+      "network",
+      "dialogs",
+      "auth",
+      "export",
+      "tabs",
+      "viewer",
+      "scenario",
+      "visual_qa",
     ]);
   });
 });

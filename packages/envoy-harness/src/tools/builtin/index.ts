@@ -45,6 +45,7 @@ export {
   browserCloseTool,
   oasisBrowserTool,
   oasisPrintTool,
+  oasisBatchTool,
   oasisVisualDiffTool,
   oasisMarkdownPdfTool,
   oasisNativeTool,

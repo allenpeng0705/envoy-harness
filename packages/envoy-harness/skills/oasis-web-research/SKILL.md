@@ -10,6 +10,17 @@ Load `oasis-browser` first. Use this skill when research depends on **what a pag
 
 Use `web_search` / `web_fetch` for discovery and quick text. Use Oasis when rendering, layout, interaction, or a durable visual artifact matters.
 
+## Rendered and batch research
+
+- Use `web_fetch` with `render: "auto"` to render pages whose initial HTML contains little content, or `render: "oasis"` to always execute JavaScript.
+- Use `oasis_batch` for up to 20 pages:
+
+```json
+{"items":[{"url":"https://example.com/"},{"url":"https://example.org/"}],"formats":["sdl","pdf"],"directory":".oasis/research"}
+```
+
+- Use `oasis_native action=tabs` to keep several sources open, and `oasis_native action=export` to archive the current state of a page.
+
 ## Research loop
 
 1. **Define the question and evidence needs.** Decide which claims need a screenshot, a PDF, a quote, or a structured extraction.

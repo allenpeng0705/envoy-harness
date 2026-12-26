@@ -5,7 +5,10 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
-import { redactOasisResult, redactSensitiveSketch, redactSensitiveSnapshot } from './redact.mjs'
+import { browserEnvironment } from './events.mjs'
+import { attachPlaywrightExtensions, executePlaywrightExtension, PLAYWRIGHT_EXTENSIONS } from './playwright-extensions.mjs'
+import { isSensitiveSceneNode, redactOasisResult, redactSensitiveSketch, redactSensitiveSnapshot } from './redact.mjs'
+import { sanitizeDiff } from './events.mjs'
 import {
   DEFAULT_VIEWPORT,
   defaultExportPath,
@@ -295,10 +298,9 @@ export class BridgeBrowserSession {
       cwd: this.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
-        ...process.env,
-        NODE_NO_WARNINGS: '1',
+        ...browserEnvironment(),
         OASIS_BRIDGE_OPTIONS: JSON.stringify({
-          ...this.launchOptions,
+          ...Object.fromEntries(Object.entries(this.launchOptions).filter(([key]) => key !== 'storageState')),
           blockedHostnames: this.config.blockedHostnames,
         }),
       },
@@ -319,7 +321,24 @@ export class BridgeBrowserSession {
       this.page.setDefaultTimeout(this.config.actionTimeoutMs)
       this.page.setDefaultNavigationTimeout(this.config.actionTimeoutMs)
       this.cdp = await this.context.newCDPSession(this.page)
+      this.wsEndpoint = wsEndpoint
+      attachPlaywrightExtensions(this)
       this._restrictPlaywrightSurface()
+      if (this.launchOptions.locale !== undefined || this.launchOptions.timezone !== undefined) {
+        await executePlaywrightExtension(this, 'emulate', {
+          options: {
+            ...(this.launchOptions.locale === undefined ? {} : { locale: this.launchOptions.locale }),
+            ...(this.launchOptions.timezone === undefined ? {} : { timezone: this.launchOptions.timezone }),
+          },
+        })
+      }
+      if (this.launchOptions.storageState) {
+        await executePlaywrightExtension(this, 'auth', {
+          options: { operation: 'restore_internal' },
+          storageState: this.launchOptions.storageState,
+        })
+        delete this.launchOptions.storageState
+      }
       if (this.launchOptions.url !== undefined || this.launchOptions.html !== undefined) {
         await this.open({
           url: this.launchOptions.url,
@@ -452,7 +471,24 @@ export class BridgeBrowserSession {
     patch(this.context, 'newCDPSession', 'context.newCDPSession()')
   }
 
+  async _prepareCdpParams(method, params) {
+    if (method !== 'Oasis.setInputFiles') return params
+    if (!isPlainObject(params) || !Array.isArray(params.files)) {
+      throw new Error('Oasis.setInputFiles requires params.files to be an array')
+    }
+    const files = []
+    for (let index = 0; index < params.files.length; index += 1) {
+      files.push(await resolveWorkspacePath(params.files[index], this.cwd, {
+        allowOutside: this.config.allowOutsideWorkspace,
+        mustExist: true,
+        label: `params.files[${index}]`,
+      }))
+    }
+    return { ...params, files }
+  }
+
   _safeCdp() {
+    const self = this
     const target = this.cdp
     return new Proxy(target, {
       get(object, property) {
@@ -461,7 +497,7 @@ export class BridgeBrowserSession {
             if (BLOCKED_CDP_METHODS.has(method)) {
               throw new Error(`Oasis plugin: CDP ${method} is disabled because it could create a policy-uncontrolled page or redirect downloads outside the workspace.`)
             }
-            return object.send(method, params)
+            return object.send(method, await self._prepareCdpParams(method, params))
           }
         }
         const value = Reflect.get(object, property, object)
@@ -1405,7 +1441,8 @@ export class BridgeBrowserSession {
       return this.fail('blocked-cdp-method', `CDP ${method} is disabled because it could create a policy-uncontrolled page or redirect downloads outside the workspace.`)
     }
     try {
-      const result = await this.cdp.send(method, params)
+      const prepared = await this._prepareCdpParams(method, params)
+      const result = await this.cdp.send(method, prepared)
       if (result?.revision) {
         if (result.revision !== this.lastRevision) this.lastSnapshot = null
         this.lastRevision = result.revision
@@ -1422,6 +1459,40 @@ export class BridgeBrowserSession {
           ...result,
           ...(typeof result.sketch === 'string' ? { sketch: redactSensitiveSketch(result.sketch, nodes) } : {}),
           ...(result.snapshot ? { snapshot: redactSensitiveSnapshot(result.snapshot) } : {}),
+        }
+      }
+      if (method.startsWith('Oasis.') && publicResult && typeof publicResult === 'object') {
+        publicResult = redactOasisResult(publicResult)
+        const redactNode = node => {
+          if (!isSensitiveSceneNode(node)) return node
+          const copy = { ...node }
+          for (const key of ['text', 'value', 'href', 'placeholder', 'options']) {
+            if (key in copy) copy[key] = '[redacted]'
+          }
+          return copy
+        }
+        if (Array.isArray(publicResult.matches)) {
+          publicResult = { ...publicResult, matches: publicResult.matches.map(redactNode) }
+        }
+        if (method === 'Oasis.resolveSceneHandle') publicResult = redactNode(publicResult)
+        const snapshots = [...this.snapshotHistory.values()]
+        if (this.lastSnapshot) snapshots.push(this.lastSnapshot)
+        if (method === 'Oasis.diffSpatialScene') {
+          publicResult = sanitizeDiff(publicResult, snapshots)
+        } else if (publicResult.diff !== undefined) {
+          const diff = publicResult.diff
+          if (typeof diff === 'string') {
+            publicResult = { ...publicResult, diff: sanitizeDiff({ text: diff }, snapshots).text }
+          } else {
+            publicResult = { ...publicResult, diff: sanitizeDiff(diff, snapshots) }
+          }
+        }
+        if (method === 'Oasis.captureViewportImage' && typeof publicResult.data === 'string') {
+          publicResult = {
+            ...publicResult,
+            data: `[base64 omitted: ${publicResult.data.length} chars]`,
+            note: 'Use the screenshot action to save an image.',
+          }
         }
       }
       const summary = this._summarizeCdpResult(method, publicResult)
@@ -1477,6 +1548,7 @@ export class BridgeBrowserSession {
   async execute(action, params = {}) {
     const blocked = await this._blockIfScriptRunning(action)
     if (blocked) return blocked
+    if (PLAYWRIGHT_EXTENSIONS.has(action)) return executePlaywrightExtension(this, action, params)
     switch (action) {
       case 'status': return this.status()
       case 'open': return this.open({ url: params.url, html: params.html, baseUrl: params.baseUrl })

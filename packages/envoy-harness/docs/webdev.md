@@ -5,8 +5,8 @@ Envoy-harness can drive **Vite / React / Next / SPA** UI-debug loops with the
 the existing jobs/PTY path for long-lived `dev` servers.
 
 Chromium and Obscura are not used. Oasis is a JavaScript engine that runs in
-Node.js. The default path is native `oasis serve` (`oasis_native`, 22-method
-`Oasis.*` CDP). Playwright (`playwright-core` + `@oasiswww/playwright`) is the
+Node.js. The default path is the native Oasis SDK (`oasis_native`). The `oasis serve`
+backend remains available for canvas drawing, grid captures, and localization. Playwright (`playwright-core` + `@oasiswww/playwright`) is the
 compatibility client for locators, `page.evaluate`, existing scripts,
 console/network capture, and the headed viewer.
 
@@ -73,11 +73,12 @@ Playwright sessions are separate; do not mix handles or revisions.
 
 | Tool | Role |
 |---|---|
-| `oasis_native` | **Default.** Native `oasis serve` 22-method `Oasis.*` CDP: launch/open, observe/find, click/type/fill, stroke, capture, downloads |
+| `oasis_native` | **Default.** Native Oasis SDK or `oasis serve`: browsing, events, watchers, iframes, authentication, exports, scenarios, capture, downloads |
+| `oasis_batch` | Process up to 20 URLs or HTML documents in isolated pooled pages |
 | `oasis_print` | One-shot VMPrint PDF / PNG / SDL / SDL JSON / HTML |
 | `oasis_visual_diff` | Compare two workspace PNG screenshots |
 | `oasis_markdown_pdf` | Markdown → VMPrint vector PDF |
-| `oasis_browser` | Playwright compatibility: 28 actions, locators, `page.evaluate`, live PDF, standard CDP |
+| `oasis_browser` | Playwright compatibility: 37 actions, locators, `page.evaluate`, live PDF, standard CDP, and `Oasis.*` CDP |
 | `browser_navigate` | Playwright compatibility: open/goto URL; wait for load (`wait_until`, `timeout_ms`, `headed`) |
 | `browser_snapshot` | Playwright compatibility: Oasis SDL scene + `@eN` / `eN` refs |
 | `browser_click` / `browser_type` / `browser_press` | Playwright compatibility: CSS selector or snapshot ref |
@@ -88,22 +89,43 @@ Playwright sessions are separate; do not mix handles or revisions.
 
 ### Session behavior
 
-- Default native session: one `oasis serve` child per agent session id.
-  Launch with `oasis_native action=launch`. Trusted local URLs need
-  `options.allowPrivateNetwork=true` because native `oasis serve` cannot
-  take a JS per-request policy. The CLI `--allow-private-network` flag is
-  all-or-nothing (loopback, LAN, and metadata).
+- Default native session: one isolated Oasis SDK child per agent session id.
+  Launch with `oasis_native action=launch`. Set `options.backend="serve"` for
+  pen strokes, coordinate clicks, grid captures, or initial locale and timezone.
+  Trusted local URLs need `options.allowPrivateNetwork=true`.
+- Native sessions close after 30 minutes of inactivity, except while handed to
+  the user through the viewer. Printing, batches, and rendered web fetching use
+  warm pools that close after two minutes of inactivity.
 - Playwright compatibility session: one Oasis child + Playwright CDP page
   per agent cwd + session id. Loopback URLs auto-enable private-network
   access on that path. RFC1918 / metadata addresses stay blocked.
-- **Headless by default.** Native `oasis serve` stays headless. Pass
-  `headed: true` on `browser_navigate` when a visible Oasis window is
-  required. Linux has no Oasis viewer.
+- **Headless by default.** Use `oasis_native action=viewer` with
+  `params.operation="show"` to hand an SDK page to the user. Automation pauses
+  until the viewer is hidden. Playwright compatibility also supports
+  `browser_navigate` with `headed: true`. Linux has no Oasis viewer.
 - `wait_until: networkidle` is mapped to `load` (Oasis settles the page).
 - Snapshot refs are Oasis handles (`@e3`). Native revisions are not
   interchangeable with Playwright compatibility revisions.
 - Long `vite` / `next dev` / builds should use **jobs / PTY** (`bash`
   background, `job_*`, `terminal_*`) — do not block the turn on the server.
+
+### Host configuration
+
+| Setting | Effect |
+|---|---|
+| `ENVOY_OASIS_NATIVE_BACKEND=serve` | Use `oasis serve` as the default native backend |
+| `ENVOY_OASIS_PRINT_POOL=0` | Use dedicated processes for printing |
+| `ENVOY_OASIS_AUTH_DIR=<directory>` | Change where saved authentication is stored; default `~/.config/envoy-harness/oasis-auth` |
+| `ENVOY_OASIS_MCP=1` | Register the optional official Oasis MCP tools as `mcp__oasis__*`; restart the host to register them |
+
+Library hosts can call `configureOasisTools()` to set `nativeBackend`,
+`maxTotalNativeSessions`, `maxNativeSessionsPerAgent`, `idleSessionTimeoutMs`,
+and `allowPlaywrightServer`. The external Playwright server and official Oasis
+MCP integration are disabled by default. Review mode blocks browser tools,
+official Oasis MCP tools, and rendered `web_fetch`.
+
+`web_fetch` supports `render: "http"` (default), `"oasis"`, and `"auto"`.
+See the bundled `oasis-native` and `oasis-browser` skills for action examples.
 
 ## Skills
 
@@ -130,7 +152,7 @@ Bundled under `packages/envoy-harness/skills/` (package skill root
 | `oasis-report-builder` | Compose and publish reports |
 | `oasis-web-debug` | Console, network, SDL debug |
 | `oasis-profile-sessions` | Profiles, cookies, isolated sessions |
-| `oasis-native` | Default 22-method Oasis CDP loop |
+| `oasis-native` | Default native Oasis SDK and `oasis serve` loop |
 
 ## Vision bridging
 

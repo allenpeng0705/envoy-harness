@@ -608,7 +608,9 @@ export class OasisPlaywrightSessionManager implements BrowserSessionManager {
       {
         stdio: ["pipe", "pipe", "pipe"],
         env: {
-          ...process.env,
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(([name]) => name !== "OASIS_ALLOW_PRIVATE_NETWORK"),
+          ),
           NODE_NO_WARNINGS: "1",
           OASIS_BRIDGE_OPTIONS: JSON.stringify({
             headless: !opts.headed,

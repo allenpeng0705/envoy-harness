@@ -15,7 +15,7 @@ Reference: https://www.oasiswww.com/skills/oasis-photopea/SKILL.md and https://w
 ## Launch
 
 ```text
-oasis_native action=launch url=https://www.photopea.com sessionId=photopea options={profileDir:".oasis/profiles/photopea", downloadsDir:".oasis/exports/photopea"}
+oasis_native action=launch url=https://www.photopea.com sessionId=photopea options={backend:"serve",profileDir:".oasis/profiles/photopea", downloadsDir:".oasis/exports/photopea"}
 ```
 
 Open `oasis_browser` only when you need Playwright locators or `page.evaluate`. Keep that session separate from the native `sessionId`.
@@ -112,7 +112,7 @@ Click `Layer` → `Layer Style` → `Drop Shadow`, then click `OK`. Use clicks f
 
 ## Canvas painting
 
-Stay on `oasis_native` for `Oasis.stroke` / `Oasis.strokeBatch`. Use Playwright `page.mouse.move/down/up` only as compatibility for a simple mouse stroke.
+Prefer `oasis_native` with `options.backend="serve"` for `Oasis.stroke` / `Oasis.strokeBatch`. In an existing Playwright session, use the `cdp` action or `cdp.send(...)` to call the same stroke methods.
 
 Use `oasis_native action=capture` with `params.grid:"10x10"` for canvas placement, or handle crops and `fullDocument` views for visual QA.
 

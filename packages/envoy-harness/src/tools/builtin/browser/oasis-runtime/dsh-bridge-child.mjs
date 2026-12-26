@@ -27,7 +27,17 @@ try {
     blockedHostnames: options.blockedHostnames,
   })
   delete options.blockedHostnames
-  session = await Oasis.launch({ ...options, requestPolicy })
+  delete options.locale
+  delete options.timezone
+  delete options.storageState
+  delete options.url
+  delete options.html
+  delete options.baseUrl
+  session = await Oasis.launch({
+    ...options,
+    allowPrivateNetwork: options.allowPrivateNetwork === true,
+    requestPolicy,
+  })
   if (!session.browser) throw new Error('Oasis SDK session does not expose its runtime browser for the Playwright bridge')
   server = await startPlaywrightCdpServer({ browser: session.browser, port: 0 })
   const info = server.getInfo()

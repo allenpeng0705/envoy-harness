@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { browserEnvironment } from './events.mjs'
 
 const WORKER = fileURLToPath(new URL('./print-worker.mjs', import.meta.url))
 
@@ -9,9 +10,9 @@ const WORKER = fileURLToPath(new URL('./print-worker.mjs', import.meta.url))
  * experimental flags.
  */
 export async function runPrint({ request, cwd, config, signal }) {
-  const child = spawn(process.execPath, ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning', WORKER], {
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', WORKER], {
     cwd,
-    env: { ...process.env, NODE_NO_WARNINGS: '1' },
+    env: browserEnvironment(),
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   let stdout = ''

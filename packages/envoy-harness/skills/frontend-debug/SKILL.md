@@ -25,6 +25,6 @@ when-to-use: When debugging any local web UI (Vite, Next, CRA, static HTML, Stor
 
 - Prefer Oasis snapshot refs (`@eN`) and the native revision over brittle absolute CSS.
 - Do not block the agent turn waiting on a long-lived server — use jobs.
-- Native `oasis serve` is headless. Use `browser_navigate` with `headed: true` when a display is required.
+- Use `oasis_native action=viewer params={operation:"show"}` when a visible Oasis window is required on macOS/Windows. Hide the viewer after the user finishes. Playwright compatibility also supports `browser_navigate` with `headed: true`.
 - For remote browser hosts, route via mesh capability `browser-worker` / skill `browser-debug`.
 - Full reference: `docs/webdev.md`.

@@ -31,6 +31,15 @@ export const OASIS_BROWSER_ACTIONS = [
   "downloads",
   "status",
   "close",
+  "accessibility",
+  "locator",
+  "network",
+  "dialogs",
+  "events",
+  "auth",
+  "emulate",
+  "pages",
+  "server",
 ] as const;
 
 export type OasisBrowserAction = (typeof OASIS_BROWSER_ACTIONS)[number];
@@ -54,6 +63,24 @@ export const OASIS_NATIVE_ACTIONS = [
   "call",
   "status",
   "close",
+  "load_html",
+  "history",
+  "events",
+  "watch",
+  "wait",
+  "act",
+  "frames",
+  "eval",
+  "html",
+  "configure",
+  "network",
+  "dialogs",
+  "auth",
+  "export",
+  "tabs",
+  "viewer",
+  "scenario",
+  "visual_qa",
 ] as const;
 
 export type OasisNativeAction = (typeof OASIS_NATIVE_ACTIONS)[number];
@@ -96,6 +123,20 @@ export const LAUNCH_OPTION_KEYS = new Set([
   "strict",
 ]);
 
+export const NATIVE_LAUNCH_OPTION_KEYS = new Set([
+  ...LAUNCH_OPTION_KEYS,
+  "backend",
+  "locale",
+  "timezone",
+  "useEnvProxy",
+  "watchers",
+  "networkRules",
+  "dialog",
+  "auth",
+  "observe",
+  "capability",
+]);
+
 export const PDF_OPTION_KEYS = new Set([
   "format",
   "paperFormat",
@@ -122,8 +163,8 @@ export const PDF_OPTION_KEYS = new Set([
 
 export const BROWSER_OPTION_KEYS: Record<OasisBrowserAction, ReadonlySet<string>> =
   {
-    launch: LAUNCH_OPTION_KEYS,
-    open: LAUNCH_OPTION_KEYS,
+    launch: new Set([...LAUNCH_OPTION_KEYS, "locale", "timezone", "useEnvProxy", "auth"]),
+    open: new Set([...LAUNCH_OPTION_KEYS, "locale", "timezone", "useEnvProxy", "auth"]),
     observe: new Set([
       "mode",
       "camera",
@@ -207,6 +248,15 @@ export const BROWSER_OPTION_KEYS: Record<OasisBrowserAction, ReadonlySet<string>
     downloads: new Set(),
     status: new Set(),
     close: new Set(),
+    accessibility: new Set(["locator"]),
+    locator: new Set(["locator", "operation", "limit", "value", "files", "state", "timeoutMs"]),
+    network: new Set(["operation", "rules", "id"]),
+    dialogs: new Set(["operation", "accept", "promptText", "once", "type"]),
+    events: new Set(["cursor", "types", "level", "contains", "limit", "clear"]),
+    auth: new Set(["operation", "name", "cookies", "urls", "ttlHours"]),
+    emulate: new Set(["viewport", "colorScheme", "media", "reducedMotion", "timezone", "locale", "userAgent"]),
+    pages: new Set(["operation", "page", "context"]),
+    server: new Set(["operation"]),
   };
 
 export const PRINT_OPTION_KEYS = new Set([
@@ -221,6 +271,16 @@ export const PRINT_OPTION_KEYS = new Set([
   "frames",
   "intervalMs",
   "startMs",
+  "preset",
+  "locale",
+  "timezone",
+  "useEnvProxy",
+  "networkRules",
+  "watchers",
+  "dialog",
+  "auth",
+  "diagnostics",
+  "pool",
 ]);
 
 export interface OasisToolConfig {
@@ -237,6 +297,10 @@ export interface OasisToolConfig {
   startupTimeoutMs: number;
   maxOutputChars: number;
   headless: boolean;
+  nativeBackend?: "sdk" | "serve";
+  maxTotalNativeSessions?: number;
+  idleSessionTimeoutMs?: number;
+  allowPlaywrightServer?: boolean;
 }
 
 export const DEFAULT_OASIS_TOOL_CONFIG: OasisToolConfig = {
@@ -246,7 +310,10 @@ export const DEFAULT_OASIS_TOOL_CONFIG: OasisToolConfig = {
   allowOutsideWorkspace: false,
   revisionPolicy: "strict",
   maxSessionsPerAgent: 2,
-  maxNativeSessionsPerAgent: 2,
+  maxNativeSessionsPerAgent: 4,
+  nativeBackend: process.env.ENVOY_OASIS_NATIVE_BACKEND === "serve" ? "serve" : "sdk",
+  maxTotalNativeSessions: 16,
+  idleSessionTimeoutMs: 30 * 60 * 1000,
   actionTimeoutMs: 30_000,
   scriptTimeoutMs: 120_000,
   printTimeoutMs: 120_000,

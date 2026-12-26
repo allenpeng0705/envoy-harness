@@ -183,7 +183,7 @@ export const ENVOY_HARNESS_SKILLS: ReadonlyArray<SkillDescriptor> = [
     description:
       "Browser worker: Oasis native tools first, with Playwright compatibility " +
       "(`oasis_browser` / `browser_*`) for navigate/snapshot/click/type, " +
-      "screenshots, and console/network inspection.",
+      "screenshots, batch rendering, scenarios, and console/network inspection.",
     costCeilingUsd: 5.0,
     maxSensitivity: "private",
     tags: ["web", "browser-worker", "oasis"],
@@ -211,6 +211,7 @@ export type EnvoyHarnessToolName =
   | "oasis_print"
   | "oasis_visual_diff"
   | "oasis_markdown_pdf"
+  | "oasis_batch"
   | "browser_navigate"
   | "browser_snapshot"
   | "browser_click"
@@ -281,6 +282,7 @@ export function getToolsForSkill(skillId: string): ReadonlyArray<EnvoyHarnessToo
         "oasis_print",
         "oasis_visual_diff",
         "oasis_markdown_pdf",
+        "oasis_batch",
         "browser_navigate",
         "browser_snapshot",
         "browser_click",

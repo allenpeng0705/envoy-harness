@@ -535,3 +535,12 @@ export {
   type VerdictHonestyPreset,
   type VerdictHonestyResolved,
 } from "./peers/verdict-honesty.js";
+
+// Host configuration for Oasis browser tools.
+export { configureOasisTools } from "./tools/builtin/browser/oasis-managers.js";
+export {
+  closeOasisMcp,
+  isOasisMcpEnabled,
+  makeOasisMcpTools,
+  registerOasisMcpTools,
+} from "./mcp/oasis-mcp.js";

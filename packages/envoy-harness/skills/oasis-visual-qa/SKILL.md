@@ -8,6 +8,14 @@ when-to-use: "When checking visual layout, screenshots, occlusion, or responsive
 
 Load `oasis-browser` first. Use this skill for **visual and layout verification**: screenshots, visibility, occlusion, responsive viewports, and UI regression checks. Default to `oasis_native`; use Playwright only for locator bounding boxes or existing Playwright assertions.
 
+## Responsive capture in one call
+
+```json
+{"action":"visual_qa","params":{"viewports":[{"name":"mobile","width":390,"height":844},{"name":"desktop","width":1280,"height":800}],"colorSchemes":["light","dark"],"inline":true}}
+```
+
+Run this with `oasis_native`. It reports clipped, occluded, and overflowing elements and restores the original viewport and color scheme. Set `params.baselineDir` to compare against files named like `mobile-light.png`. Pass individual captures to `oasis_visual_diff` for a separate comparison. Use `oasis_native action=capture params={inline:true}` to save a screenshot and return it inline.
+
 ## Workflow
 
 1. **Define states and viewports.** Example: `home@desktop`, `home@mobile`, `dialog-open`, `empty-state`.

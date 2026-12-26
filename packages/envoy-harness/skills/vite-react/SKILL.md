@@ -26,6 +26,6 @@ when-to-use: When working on a Vite React project (vite.config), fixing UI bugs 
 
 - Prefer Oasis SDL handles (`@eN`) and the native revision over brittle CSS.
 - Keep the Vite server in a job; restart only when config / env changes.
-- Native `oasis serve` is headless. Use `browser_navigate` with `headed: true` only when you need a visible Oasis window (macOS/Windows).
+- Use `oasis_native action=viewer params={operation:"show"}` when a visible Oasis window is required on macOS/Windows. Hide the viewer after the user finishes. Playwright compatibility also supports `browser_navigate` with `headed: true`.
 - If Oasis is missing, tool errors name the install commands — do not invent a Selenium/Chromium stack.
 - Full reference: `docs/webdev.md`.

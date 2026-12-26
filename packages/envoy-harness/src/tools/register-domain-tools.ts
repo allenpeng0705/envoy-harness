@@ -10,6 +10,7 @@ import type { ToolRegistry } from "./registry.js";
 import { BROWSER_TOOLS, MOBILE_DEVICE_TOOLS } from "./builtin/index.js";
 import { isWebBrowserAccessAllowed } from "../permissions/webdev-roots.js";
 import { isMobileDeviceAccessAllowed } from "../permissions/mobile-roots.js";
+import { isOasisMcpEnabled, registerOasisMcpTools } from "../mcp/oasis-mcp.js";
 
 /**
  * Register browser_* / oasis_* / device_* when requested.
@@ -24,6 +25,7 @@ export function registerDomainBuiltinTools(
     for (const t of BROWSER_TOOLS) {
       if (!tools.has(t.name)) tools.register(t);
     }
+    if (isOasisMcpEnabled()) registerOasisMcpTools(tools);
   }
   if (opts.mobile) {
     for (const t of MOBILE_DEVICE_TOOLS) {

@@ -8,7 +8,7 @@ when-to-use: "Before calling oasis_native, oasis_print, oasis_browser, or browse
 
 `oasis_*` and `browser_*` are on the default catalog; select them when the task needs a browser. Chromium is not used.
 
-Use this skill before calling `oasis_native`, `oasis_print`, `oasis_browser`, or `browser_*`. Oasis is a pre-alpha JavaScript browser engine that runs inside Node.js without Chromium. Harness exposes native `oasis serve` CDP, the Oasis SDK print worker, and a Playwright compatibility client.
+Use this skill before calling `oasis_native`, `oasis_print`, `oasis_browser`, or `browser_*`. Oasis is a pre-alpha JavaScript browser engine that runs inside Node.js without Chromium. Harness exposes the native Oasis SDK by default, retains `oasis serve` for canvas and localized sessions, and provides warm Oasis pools and a Playwright compatibility client.
 
 **Native-first rule:** use `oasis_native` as the default path for open/observe/find/click/type/fill and every other native `Oasis.*` method. Use `oasis_browser` and `browser_*` only for Playwright compatibility: locators, `page.evaluate`, existing Playwright scripts, console/network capture, and standard DOM/runtime CDP. The native and Playwright sessions are separate; do not mix handles or revisions.
 
@@ -24,14 +24,14 @@ For task-specific playbooks, load one of these after this skill:
 - `oasis-report-builder` — compose research/data into self-contained HTML and publish a polished VMPrint report.
 - `oasis-web-debug` — console/page errors, failed requests, DOM/SDL evidence, and reproducible bug reports.
 - `oasis-profile-sessions` — persistent profiles, cookies, isolated multi-account sessions, and cleanup.
-- `oasis-native` — default native 22-method Oasis CDP: launch/observe/find/click/type/fill, plus `strokeBatch`, `clickPoint`, and grid crops.
+- `oasis-native` — default native SDK and `oasis serve` sessions: browsing, events, watchers, iframes, scenarios, exports, and canvas drawing.
 
 ## Core loop (native-first)
 
 1. `oasis_native` with `action: "launch"` or `action: "open"` and a `url`. For a trusted local target such as `http://localhost:5173`, pass `options.allowPrivateNetwork: true`.
 2. `oasis_native` `action: "observe"` for the viewport SDL sketch and `revision`. `@eN` handles identify rendered nodes. `[x,y wxh]` is a 0–100 normalized rectangle, not a CSS click coordinate.
 3. `oasis_native` `action: "find"` when you need `cssRect` / `viewportRect` geometry.
-4. Act through `oasis_native` `action: "call"` with the latest native revision, for example `Oasis.clickHandle`, `Oasis.typeIntoHandle`, `Oasis.fillForm`, `Oasis.pressKey`, `Oasis.hoverHandle`, `Oasis.selectOption`, `Oasis.drag`, `Oasis.scroll`, or `Oasis.scrollToHandle`.
+4. Act through `oasis_native` `action: "act"` with a semantic target such as `BUTTON:Save`, or through `oasis_native` `action: "call"` with the latest native revision, for example `Oasis.clickHandle`, `Oasis.typeIntoHandle`, `Oasis.fillForm`, `Oasis.pressKey`, `Oasis.hoverHandle`, `Oasis.selectOption`, `Oasis.drag`, `Oasis.scroll`, or `Oasis.scrollToHandle`.
 5. Re-observe or `find` after navigation or async updates. Native handles and revisions are not interchangeable with `oasis_browser` or `browser_*`.
 6. `oasis_native` `action: "close"` when finished.
 
@@ -60,8 +60,18 @@ The following `oasis_browser` actions remain available for Playwright sessions.
 - `wait`: `options.ms`, `options.selector`, or `options.script` with optional `options.timeoutMs`.
 - `back`, `forward`, `reload`.
 - `playwright`: `options.code` is the body of an async function with `page`, `context`, `browser`, `cdp`, `session`, `helpers`, and `assert` in scope. Use `options.file` instead of `options.code` to run the same body from a workspace file. Use `return` to return a JSON-safe value. Example: `assert.equal(await page.title(), 'Example Domain'); return 'ok'`. This runs with Host permissions; only use it for browser automation.
-- `cdp`: `options.method` and `options.params` sends a CDP command. Supported Oasis methods in the published Playwright bridge are `Oasis.observeSpatialScene`, `Oasis.diffSpatialScene`, `Oasis.resolveSceneHandle`, `Oasis.back`, `Oasis.forward`, and `Oasis.listDownloads`; standard `Page.*`, `Input.*`, `Network.*`, `Fetch.*`, `Runtime.*`, `DOM.*`, `Emulation.*` are available through the bridge. The plugin's own actions cover click/type/fill/etc. because the bridge does not expose those Oasis CDP methods.
+- `cdp`: `options.method` and `options.params` sends a CDP command. The Playwright bridge supports all 22 `Oasis.*` CDP methods, including `Oasis.findInScene`, `Oasis.clickHandle`, `Oasis.clickPoint`, `Oasis.stroke`, `Oasis.strokeBatch`, and `Oasis.captureViewportImage`. Standard `Page.*`, `Input.*`, `Network.*`, `Fetch.*`, `Runtime.*`, `DOM.*`, and `Emulation.*` commands are also available. Configure downloads with `options.downloadsDir` when launching, because the harness blocks changing download behavior through CDP. Upload files must be inside the workspace.
 - `downloads`: copies completed Oasis downloads into the session `downloadsDir` and returns their workspace paths/sizes. Use this after a click or Playwright action that exports a file.
+- `accessibility`: `options.locator` optionally limits the accessibility snapshot.
+- `locator`: `options.locator` accepts `role`, `name`, `label`, `text`, `placeholder`, `testId`, `selector`, `frame`, and `nth`. Set `options.operation` to `extract`, `click`, `fill`, `type`, `press`, `hover`, `select`, `check`, `uncheck`, or `upload`.
+- `network`: `options.operation` is `list`, `set`, `add`, `remove`, or `clear`; pass `options.rules`.
+- `dialogs`: set `options.accept`, optional `promptText`, `once`, and `type`.
+- `events`: read console and network events with `options.cursor`, `types`, and `limit`.
+- `auth`: `options.operation` is `list`, `cookies`, `set_cookies`, `clear_cookies`, `save`, `restore`, or `delete`.
+- `emulate`: change `viewport`, `colorScheme`, `media`, `reducedMotion`, `timezone`, `locale`, or `userAgent` in `options`.
+- `pages`: `options.operation` is `list`, `create`, `create_context`, `switch`, `close`, or `close_context`.
+- `server`: `options.operation: "show"` returns the loopback endpoint when the host enables `allowPlaywrightServer`.
+
 - `status`, `close`.
 
 ## Playwright and advanced use
@@ -86,11 +96,13 @@ Reusable Playwright bodies can live in the workspace and run with `options.file`
 
 For an Oasis CDP call, use `cdp.send(...)` inside that snippet or the `cdp` action. For example, after an `observe`, `return await cdp.send('Oasis.observeSpatialScene', { mode: 'viewport', includeSnapshot: true })` returns structured `cssRect` and `viewportRect` geometry. Use Playwright locators when a selector is stable; use SDL handles and revisions when layout can shift or when you need visual truth (overlays, unnamed controls, styled swatches).
 
-Stay on `oasis_native` for the native 22-method CDP surface, including everyday click/type/fill and advanced methods such as `Oasis.clickPoint`, `Oasis.strokeBatch`, and `Oasis.captureViewportImage`. Load `oasis-native` for the native call shapes.
+Prefer `oasis_native` for everyday browsing. When an existing Playwright workflow needs Oasis CDP methods such as `Oasis.clickPoint`, `Oasis.strokeBatch`, or `Oasis.captureViewportImage`, call them in that same Playwright session using its own handles and revisions. Load `oasis-native` for the call shapes.
 
 ## VMPrint / one-shot printing
 
-`oasis_print` launches a short-lived native Oasis SDK worker. It accepts `url` or `html`, `format` (`pdf`, `png`, `sdl`, `sdl-json`, `html`), optional `path`, and `options`. PDFs are vector PDF 1.4 from VMPrint, not Chromium screenshots. Use `options.paperFormat: "A4"` for the PDF paper size, `options.mediaType: "screen"` for screen CSS, `layoutMode: "continuous"` for a single full-height sheet, and `options.frames` (1–120) for a timeline PDF deck. The default PDF is `@media print`, paginated. For a live Playwright session, `oasis_browser` + `pdf` avoids relaunching.
+`oasis_print` uses a warm isolated Oasis pool. It accepts `url` or `html`, `format` (`pdf`, `png`, `sdl`, `sdl-json`, `html`), optional `path`, and `options`. Use `formats` to save several formats from one render; in that case `path` is an output directory. Set `options.preset` to `report`, `app`, `scroll`, or `deck`.
+
+`oasis_batch` processes up to 20 URL or HTML `items`, with optional `waits`, `extract`, `formats`, and `directory`. `web_fetch` accepts `render: "oasis"` to execute JavaScript or `render: "auto"` to render HTML application shells. PDFs are vector PDF 1.4 from VMPrint, not Chromium screenshots. Use `options.paperFormat: "A4"` for the PDF paper size, `options.mediaType: "screen"` for screen CSS, `layoutMode: "continuous"` for a single full-height sheet, and `options.frames` (1–120) for a timeline PDF deck. The default PDF is `@media print`, paginated. For a live Playwright session, `oasis_browser` + `pdf` avoids relaunching.
 
 ## Safety and limitations
 
@@ -99,5 +111,5 @@ Stay on `oasis_native` for the native 22-method CDP surface, including everyday 
 - Oasis denies private-network egress by default. Pass `options.allowPrivateNetwork: true` only for a trusted local target. The plugin's default `allowOutsideWorkspace: false` keeps uploads and outputs inside the session workspace unless configured otherwise.
 - The request policy rejects credential-bearing URLs, non-web protocols, and hostnames configured in `blockedHostnames` (including subdomains) before bytes are sent.
 - Oasis is pre-alpha. WPT/CSS/JS coverage is partial, media codecs/WebGL/WebRTC/DRM/extensions are absent or limited, and some sites block non-Chrome user agents. The vendored license is a proprietary pre-alpha evaluation license; review it before redistribution or production use.
-- The Playwright bridge in `@oasiswww/playwright@0.1.0-prealpha.13` exposes only six native `Oasis.*` CDP methods. Everyday click/type/fill and the full 22-method surface belong on `oasis_native`. The native SDK `oasis_print` worker covers one-shot VMPrint.
-- Node.js 22.12+ is required by Oasis. The runtime starts its own child process with the vm-modules flag, so the harness itself does not need to be restarted with experimental flags.
+- Prefer `oasis_native` for native `Oasis.*` methods. Playwright compatibility sessions can also call these methods through `cdp`.
+- Oasis runs in separate child processes, so the harness itself does not need additional Node.js flags.

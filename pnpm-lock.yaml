@@ -35,8 +35,8 @@ importers:
         specifier: file:../envoy-process
         version: link:../envoy-process
       '@oasiswww/browser':
-        specifier: 0.1.0-prealpha.16
-        version: 0.1.0-prealpha.16
+        specifier: 0.1.0-prealpha.19
+        version: 0.1.0-prealpha.19
       markdown-it:
         specifier: ^15.2.1
         version: 15.2.1
@@ -91,8 +91,8 @@ importers:
         specifier: file:../envoy-sandbox-win
         version: link:../envoy-sandbox-win
       '@oasiswww/playwright':
-        specifier: 0.1.0-prealpha.13
-        version: 0.1.0-prealpha.13(@oasiswww/browser@0.1.0-prealpha.16)(playwright-core@1.65.1)
+        specifier: 0.1.0-prealpha.19
+        version: 0.1.0-prealpha.19(@oasiswww/browser@0.1.0-prealpha.19)(playwright-core@1.65.1)
       node-pty:
         specifier: ^1.0.0
         version: 1.1.0
@@ -1490,8 +1490,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@oasiswww/browser@0.1.0-prealpha.16':
-    resolution: {integrity: sha512-v7txEFklidxC09nyLcQymHPzBG/p5aWtpjxeFt31H2xqqQzhXUNHQEAc0Int5qwGHS2CqmlC42uV7KDYMXSNOA==}
+  '@oasiswww/browser@0.1.0-prealpha.19':
+    resolution: {integrity: sha512-740BmyA2MzZYpQIAjVg9LfmMXUxqjM0+7yBqHUGjZkxow32e0isMB+8vRQea6/UI4C8z+xL4VlS6Sp52OKQPXg==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -1500,8 +1500,8 @@ packages:
       xslt-polyfill:
         optional: true
 
-  '@oasiswww/playwright@0.1.0-prealpha.13':
-    resolution: {integrity: sha512-Ku3U+ThYlv7nofGhVKv+9bBvcjM3F0Gcaz7UuwdlOmumY2uNRtNlPQXpYlXq6+DqZgCUiQWOT+jTiIa9HN/38A==}
+  '@oasiswww/playwright@0.1.0-prealpha.19':
+    resolution: {integrity: sha512-7bRXSa6awH8O0puunfhUe8/fPcpLByUdj6NBjKcYLblyEYCupRK1GlEfqEP6xNNw11ZBQnEh/eFpYZSj8n4kvA==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -3124,7 +3124,7 @@ snapshots:
   '@oasiswww/browser-win32-x64@0.1.0-prealpha.5':
     optional: true
 
-  '@oasiswww/browser@0.1.0-prealpha.16':
+  '@oasiswww/browser@0.1.0-prealpha.19':
     dependencies:
       entities: 8.0.0
       parse5: 8.0.1
@@ -3141,9 +3141,9 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@oasiswww/playwright@0.1.0-prealpha.13(@oasiswww/browser@0.1.0-prealpha.16)(playwright-core@1.65.1)':
+  '@oasiswww/playwright@0.1.0-prealpha.19(@oasiswww/browser@0.1.0-prealpha.19)(playwright-core@1.65.1)':
     dependencies:
-      '@oasiswww/browser': 0.1.0-prealpha.16
+      '@oasiswww/browser': 0.1.0-prealpha.19
       ws: 8.21.3
     optionalDependencies:
       playwright-core: 1.65.1

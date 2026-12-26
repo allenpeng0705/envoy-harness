@@ -12,6 +12,7 @@ import { requireBrowserAccess } from "./gate.js";
 import {
   LAUNCH_OPTION_KEYS,
   OASIS_NATIVE_ACTIONS,
+  OASIS_NATIVE_METHODS,
   getOptions,
   validateOptionKeys,
   type OasisNativeAction,
@@ -45,7 +46,10 @@ const nativeParams = z.object({
   options: optionsSchema,
 });
 
-export const oasisNativeTool: Tool<typeof nativeParams> = {
+export type NativeToolArgs = z.infer<typeof nativeParams>;
+export { nativeParams as oasisNativeParams };
+
+export const baseOasisNativeTool: Tool<typeof nativeParams> = {
   name: "oasis_native",
   timeoutMs: 180_000,
   isConcurrencySafe: () => false,
@@ -82,7 +86,9 @@ export const oasisNativeTool: Tool<typeof nativeParams> = {
       if (action === "status") {
         const existing = manager.get(key, sessionId);
         const active = Boolean(
-          existing && !existing.dead && existing.ws?.readyState === 1,
+          existing &&
+            !existing.dead &&
+            (existing.isActive ? existing.isActive() : existing.ws?.readyState === 1),
         );
         return finish(
           active
@@ -190,6 +196,12 @@ export const oasisNativeTool: Tool<typeof nativeParams> = {
       if (action === "call") {
         if (typeof args.method !== "string" || args.method.trim().length === 0) {
           throw new Error("call requires a non-empty method");
+        }
+        if (
+          args.method.startsWith("Oasis.") &&
+          !(OASIS_NATIVE_METHODS as readonly string[]).includes(args.method)
+        ) {
+          throw new Error(`Unsupported native Oasis method: ${args.method}`);
         }
         if (!args.method.startsWith("Oasis.")) {
           throw new Error(

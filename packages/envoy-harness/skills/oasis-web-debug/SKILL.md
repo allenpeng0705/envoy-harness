@@ -6,17 +6,28 @@ when-to-use: "When debugging a web app with console errors, failed requests, or 
 
 # Oasis web debugging
 
-Load `oasis-browser` first. Use this skill to reproduce and diagnose a web-app issue with **console errors, page errors, failed requests, DOM state, SDL snapshots, and visual evidence**. Drive open/observe/capture on `oasis_native`. Console, network, and `page.addInitScript` need the Playwright compatibility tools (`browser_*` or `oasis_browser`).
+Load `oasis-browser` first. Use this skill to reproduce and diagnose a web-app issue with **console errors, page errors, failed requests, DOM state, SDL snapshots, and visual evidence**. Drive open/observe/capture on `oasis_native`. Its default SDK backend records console, page errors, and network events from before the initial navigation.
 
-## Bridge limitation
+## Native diagnostics
+
+```json
+{"action":"open","url":"http://localhost:5173/","options":{"allowPrivateNetwork":true,"observe":true,"networkRules":[{"id":"api-failure","contains":"/api/orders","action":"fulfill","status":503,"body":{"error":"unavailable"}}]}}
+```
+
+- Read `oasis_native action=events params={types:["console","pageerror","requestfailed","response"],limit:100}`. Continue with the returned `cursor`.
+- Use `oasis_native action=eval` to inspect DOM values and `oasis_native action=frames` to inspect iframes.
+- Clear mocks with `oasis_native action=network params={operation:"clear"}` after reproducing the failure.
+- After fixing the app, reload with `oasis_native action=history params={direction:"reload"}` and verify the flow with `oasis_native action=scenario`.
+
+## Playwright compatibility diagnostics
 
 This plugin's Oasis Playwright bridge does **not reliably forward** Playwright `page.on('console')`, `page.on('pageerror')`, `page.on('requestfailed')`, or CDP `Runtime`/`Network` events; they can be empty even when the page clearly logs or fails. Use **in-page instrumentation** with `page.addInitScript` before reloading. It runs before application scripts and works through the bridge.
 
 ## Workflow
 
 1. **Get a minimal reproduction.** URL, viewport, user role/account, and exact steps. Prefer a fresh session and a known state.
-2. **Open the page** with `oasis_native action=launch`. For console/network capture, open a Playwright compatibility session with `browser_navigate` or `oasis_browser action=open`.
-3. **Instrument and reload** in an `oasis_browser` `playwright` action:
+2. **Open the page** with `oasis_native action=launch`. Read diagnostics with `oasis_native action=events`. For Playwright compatibility, open a session with `browser_navigate` or `oasis_browser action=open`.
+3. **Instrument and reload when using Playwright compatibility** in an `oasis_browser` `playwright` action:
 
 ```js
 await page.addInitScript(() => {

@@ -49,6 +49,25 @@ The file is an async function body, not a standalone module. `options.code` and 
 - You can mix both in one session: use Playwright to drive and assert, then `observe` before an SDL action that needs a fresh revision.
 - `page.goto()` navigates the current page and invalidates old SDL revisions. Re-observe after navigation.
 
+## Oasis CDP in Playwright scripts
+
+Combine Playwright locators with Oasis spatial commands in the same session:
+
+```js
+const found = await cdp.send('Oasis.findInScene', { kind: 'CANVAS' })
+const canvas = found.matches[0]
+assert.ok(canvas, 'canvas is present')
+await cdp.send('Oasis.strokeBatch', {
+  handle: canvas.handle,
+  revision: found.revision,
+  defaults: { pointerType: 'pen' },
+  actions: [{ type: 'stroke', points: [{ x: 20, y: 60 }, { x: 50, y: 35 }, { x: 80, y: 60 }] }],
+})
+return await page.title()
+```
+
+The same command can be sent with `oasis_browser action="cdp" options={method:"Oasis.findInScene",params:{kind:"CANVAS"}}`.
+
 ## Assertions
 
 `assert` is Node's strict assertion API:
@@ -67,7 +86,11 @@ For Playwright-style `expect`, install your own assertion library and load it in
 - The plugin exposes the Playwright API in a policy-controlled Oasis session; it does not bundle the `@playwright/test` runner.
 - Creating new pages/contexts and changing download behavior through the escape hatch are blocked.
 - Timeouts stop waiting but do not forcibly cancel already-running page code. A timed-out script blocks later page actions until it settles; close the session if needed.
-- The Playwright bridge exposes six native `Oasis.*` CDP methods. Standard Playwright APIs and CDP domains are available.
+- The Playwright bridge exposes all 22 native `Oasis.*` CDP methods, along with standard Playwright APIs and CDP domains. The harness blocks `Oasis.setDownloadBehavior`; set `options.downloadsDir` at launch instead.
 - Oasis is pre-alpha; some sites/features are not Chrome-compatible.
 
 See `docs/PLAYWRIGHT.md` for the full guide.
+
+## Declarative Playwright actions
+
+Use `oasis_browser` with `accessibility`, `locator`, `network`, `dialogs`, `events`, `auth`, `emulate`, and `pages` for common Playwright operations without writing a script. See `oasis-browser` for their options. Create additional pages and isolated contexts through `pages`.

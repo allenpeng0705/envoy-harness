@@ -8,11 +8,21 @@ when-to-use: "When publishing a page or HTML as VMPrint PDF, PNG, SDL, or settle
 
 Load `oasis-browser` first. Use this skill for **VMPrint PDF, PNG, SDL, and HTML output** and for checking print artifacts.
 
+## Presets and multiple formats
+
+Set `options.preset` to `report` (paged print layout), `app` (paged screen layout), `scroll` (continuous screen layout), or `deck` (timeline). Explicit PDF options override the preset.
+
+```json
+{"url":"https://example.com/","formats":["pdf","png","html"],"path":".oasis/publication","options":{"preset":"report","diagnostics":true}}
+```
+
+Use `oasis_native action=export` to export the current interactive page, preserving its state. Use `oasis_batch` to publish several inputs. For localized URL printing, set `options.locale` and `options.timezone`. Printing reuses warm isolated pools; `options.pool:false` selects a dedicated process.
+
 ## Pick the right path
 
 - **One-shot capture:** `oasis_print url=... format=pdf path=... options={...}`.
 - **Live page PNG / SDL:** `oasis_native action=capture` and `oasis_native action=observe`.
-- **Live page PDF:** native `oasis serve` has no PDF action. Use `oasis_print` when a fresh load is acceptable, or `oasis_browser action="pdf"` on a Playwright compatibility session when page state must stay intact.
+- **Live page PDF:** use `oasis_native action="export"` with `params.format:"pdf"` to preserve the current page state. Playwright compatibility sessions support `oasis_browser action="pdf"`.
 - **Markdown source:** `oasis_markdown_pdf markdown=... title=... path=... options={...}` converts generated Markdown to a review-ready PDF with safe HTML (raw HTML disabled) and print-friendly CSS.
 - **Raster screenshot:** `oasis_native action=capture` or `oasis_print ... format=png`.
 - **Structured inspection:** `oasis_print ... format=sdl` or `format=sdl-json`.

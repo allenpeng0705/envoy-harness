@@ -52,6 +52,9 @@ export function collaborationModeBlockReason(
   }
 
   if (kind === "review") {
+    if (toolName.startsWith("mcp__oasis__")) {
+      return `blocked by collaboration mode (review): ${toolName} is not allowed`;
+    }
     if (
       !REVIEW_ALLOW_TOOL_NAMES.has(toolName) &&
       !toolName.startsWith("mcp__")

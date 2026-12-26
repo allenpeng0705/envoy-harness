@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import * as Oasis from '@oasiswww/browser'
 import { createOasisRequestPolicy } from './request-policy.mjs'
+import { buildPdfOptions, timelineOptions } from './pdf-options.mjs'
 import { redactSensitiveSketch, redactSensitiveSnapshot } from './redact.mjs'
 
 function pick(value, allowed) {
@@ -13,6 +14,7 @@ function pick(value, allowed) {
 }
 
 function pdfOptions(options = {}) {
+  if (options.preset !== undefined) return buildPdfOptions(options)
   const source = { ...options }
   if (source.paperFormat !== undefined && source.format === undefined) source.format = source.paperFormat
   delete source.paperFormat
@@ -26,6 +28,7 @@ function pdfOptions(options = {}) {
 function buildLaunchOptions(request) {
   const options = {
     headless: true,
+    executionMode: 'isolated',
     allowPrivateNetwork: request.allowPrivateNetwork === true,
     strict: request.strict === true,
     requestPolicy: createOasisRequestPolicy({
@@ -112,14 +115,14 @@ async function main() {
 
     if (format === 'pdf') {
       const options = pdfOptions(request.options)
-      const frames = request.frames
-      const bytes = frames !== undefined
-        ? await session.renderPdfTimeline({
-          ...options,
-          frames,
-          ...(request.intervalMs === undefined ? {} : { intervalMs: request.intervalMs }),
-          ...(request.startMs === undefined ? {} : { startMs: request.startMs }),
-        })
+      const timeline = timelineOptions({
+        ...(request.options ?? {}),
+        ...(request.frames === undefined ? {} : { frames: request.frames }),
+        ...(request.intervalMs === undefined ? {} : { intervalMs: request.intervalMs }),
+        ...(request.startMs === undefined ? {} : { startMs: request.startMs }),
+      })
+      const bytes = timeline !== undefined
+        ? await session.renderPdfTimeline({ ...options, ...timeline })
         : await session.renderPdf(options)
       await writeFile(request.outputPath, bytes)
       process.stdout.write(JSON.stringify({ ...base, outputPath: request.outputPath, bytes: bytes.byteLength, options }))

@@ -8,6 +8,18 @@ when-to-use: "When extracting tables, lists, cards, or paginated data from a ren
 
 Load `oasis-browser` first. Use this skill to extract **tables, cards, lists, and paginated data** from rendered pages into JSON or CSV.
 
+## Native structured extraction
+
+Use `oasis_native action=act params={operation:"extract",target:"LINK",limit:100}` to extract structured elements. Add `params.frame` for an iframe.
+
+For several pages, use `oasis_batch`:
+
+```json
+{"items":[{"url":"https://example.com/products"}],"waits":[{"selector":".product","timeoutMs":5000}],"extract":[{"name":"products","target":"css:.product","limit":100}]}
+```
+
+Install reactive watchers before navigation with `options.watchers`, for example `{"id":"result","target":"css:.result","on":"appear","do":{"action":"extract"}}`. Read captured watcher data with `oasis_native action=events params={types:["watch"]}`. A watcher with `do:{"action":"finish"}` can end a batch job when `waitForFinish:true`.
+
 ## Workflow
 
 1. **Define a schema before extracting.** Fields, types, required fields, a unique key, and pagination strategy.

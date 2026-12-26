@@ -6,7 +6,15 @@ when-to-use: "When using persistent profiles, cookies, downloads, or isolated mu
 
 # Oasis profile and session workflows
 
-Load `oasis-browser` first. Use this skill for **authenticated dashboards, persistent logins, multiple isolated accounts, cookies, and clean session lifecycle**. Default to `oasis_native` for profile sessions. Use Playwright compatibility when a visible headed viewer is required for human sign-in.
+Load `oasis-browser` first. Use this skill for **authenticated dashboards, persistent logins, multiple isolated accounts, cookies, and clean session lifecycle**. Default to `oasis_native` for profile sessions. Use `oasis_native action=viewer` when the user needs to sign in on macOS or Windows.
+
+## Saved authentication
+
+Save cookies and localStorage with `oasis_native action=auth params={operation:"save",name:"acme",ttlHours:24}`. The harness stores this state outside the workspace, scoped to the current workspace and agent. Open another session with `options.auth: "acme"`.
+
+Use `oasis_native action=auth params={operation:"transfer",targetSessionId:"other"}` to copy authentication to another native session; add `targetTool:"browser"` for Playwright. The `serve` backend restores cookies only; pass `cookiesOnly:true` when transferring state that also contains localStorage. Use a persistent `profileDir` when the application stores login data in IndexedDB.
+
+List cookie metadata with `operation:"cookies"` and delete saved state with `operation:"delete"`.
 
 ## Storage model
 
@@ -30,7 +38,7 @@ Cookies without `Max-Age` or `Expires` are session cookies and may not survive c
    oasis_native action=launch url=https://app.example.com sessionId=acme-dashboard options={profileDir:".oasis/profiles/acme-dashboard", downloadsDir:".oasis/exports/acme-dashboard"}
    ```
 3. **If sign-in is needed, let the user do it.**
-   - Native `oasis serve` is headless. For a visible Oasis window on macOS/Windows, open a Playwright compatibility session with `browser_navigate headed:true` or `oasis_browser` `options={headless:false}`.
+   - On the default SDK backend on macOS/Windows, call `oasis_native action=viewer params={operation:"show"}`. Automation pauses until the user confirms completion; then call `oasis_native action=viewer params={operation:"hide"}` and observe the page again. Playwright compatibility sessions also support headed windows.
    - On Linux, the viewer is headless-only; use an existing trusted profile/cookies file or another approved login path.
    - Do not ask the user to paste a password into the chat or tool arguments. Never put credentials in `playwright` code.
 4. **Verify login state** with visible evidence: account name, URL, a dashboard heading, or a visible authenticated control. Do not read or print cookie values.
@@ -49,7 +57,7 @@ oasis_native action=launch url=https://app.example.com sessionId=acme-b options=
 ```
 
 - Do not open two concurrent sessions against the same `profileDir`; use separate profile directories to avoid profile-lock/state conflicts.
-- The default `maxSessionsPerAgent` is 2. Close one or raise the bundle config if more are genuinely needed.
+- The default limits are 4 native sessions and 2 Playwright sessions per agent, with 16 interactive sessions across the harness. Close sessions when finished.
 - Use separate downloads directories so account data does not mix.
 
 ## Cleanup and handoff

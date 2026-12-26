@@ -13,7 +13,7 @@ import { webdevWritableRoots } from "./webdev-roots.js";
 export { sandboxModeAllowsDomainTools };
 
 export function isBrowserDomainTool(name: string): boolean {
-  return name.startsWith("oasis_") || name.startsWith("browser_");
+  return name.startsWith("oasis_") || name.startsWith("browser_") || name.startsWith("mcp__oasis__");
 }
 
 export function isMobileDomainTool(name: string): boolean {

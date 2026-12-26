@@ -91,7 +91,27 @@ export async function buildLaunchOptions(
       label: "options.cookiesFile",
     });
   }
+  const locale = options.locale;
+  if (locale !== undefined) {
+    if (typeof locale !== "string" || !/^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/u.test(locale)) {
+      throw new Error("options.locale must be a language tag such as en-US");
+    }
+  }
+  const timezone = options.timezone;
+  if (timezone !== undefined) {
+    if (typeof timezone !== "string") throw new Error("options.timezone must be an IANA timezone");
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+    } catch {
+      throw new Error("options.timezone must be an IANA timezone");
+    }
+  }
+  const useEnvProxy = util.optionalBoolean(options.useEnvProxy, "options.useEnvProxy");
+
   return {
+    ...(locale === undefined ? {} : { locale }),
+    ...(timezone === undefined ? {} : { timezone }),
+    ...(useEnvProxy === undefined ? {} : { useEnvProxy }),
     viewport,
     headless,
     allowPrivateNetwork,
@@ -138,6 +158,10 @@ class SessionManager {
 
   constructor(private readonly config: OasisToolConfig) {}
 
+  count(): number {
+    return this.sessions.size + this.creating.size;
+  }
+
   private key(agentKey: string, sessionId: string): string {
     return `${agentKey}\u0000${sessionId}`;
   }
@@ -161,6 +185,20 @@ class SessionManager {
     if (existing) return existing;
     const pending = this.creating.get(key);
     if (pending) return pending;
+    if ([...this.sessions.values()].some((session) => session.dead)) {
+      await this.reapDead();
+      return this.getOrCreate(opts);
+    }
+    const totalLimit = this.config.maxTotalNativeSessions ?? 16;
+    if (this.count() + nativeManager.count() >= totalLimit) {
+      await nativeManager.reapDead();
+      if (this.sessions.has(key) || this.creating.has(key)) return this.getOrCreate(opts);
+      if (this.closed) throw new Error("The Oasis browser plugin is shutting down.");
+      if (this.closingAgents.has(opts.agentKey)) throw new Error("This agent is shutting down.");
+    }
+    if (this.count() + nativeManager.count() >= totalLimit) {
+      throw new Error(`The harness already has ${totalLimit} active Oasis sessions; close one before opening another.`);
+    }
     const promise = this.create({ key, ...opts }).finally(() =>
       this.creating.delete(key),
     );
@@ -199,6 +237,24 @@ class SessionManager {
     if (!this.byAgent.has(opts.agentKey)) this.byAgent.set(opts.agentKey, new Set());
     this.byAgent.get(opts.agentKey)!.add(opts.key);
     return session;
+  }
+
+  hasDead(): boolean {
+    return [...this.sessions.values()].some((session) => session.dead);
+  }
+
+  async reapDead(): Promise<void> {
+    const dead = [...this.sessions.entries()].filter(([, session]) => session.dead);
+    await Promise.allSettled(dead.map(async ([key, session]) => {
+      try {
+        await session.stop();
+      } finally {
+        if (this.sessions.get(key) === session) {
+          const separator = key.indexOf("\u0000");
+          this.remove(key.slice(0, separator), key.slice(separator + 1));
+        }
+      }
+    }));
   }
 
   private remove(agentKey: string, sessionId: string): void {
@@ -294,7 +350,9 @@ class NativeOasisManager {
     cwd: string;
     sessionId: string;
     launchOptions: Record<string, unknown>;
+    signal?: AbortSignal;
   }): Promise<OasisNativeSession> {
+    if (opts.signal?.aborted) throw new Error("Oasis operation was aborted");
     if (this.closed) throw new Error("The native Oasis plugin is shutting down.");
     if (this.closingAgents.has(opts.agentKey)) {
       throw new Error("This agent is shutting down.");
@@ -304,6 +362,10 @@ class NativeOasisManager {
     if (existing) return existing;
     const pending = this.creating.get(key);
     if (pending) return pending;
+    if ([...this.sessions.values()].some((session) => session.dead)) {
+      await this.reapDead();
+      return this.getOrCreate(opts);
+    }
     const owned =
       [...this.sessions.values()].filter(
         (session) => (session as OasisNativeSession & { agentKey?: string }).agentKey === opts.agentKey,
@@ -315,11 +377,110 @@ class NativeOasisManager {
         `This agent already has ${owned} active native Oasis session(s); close one or raise maxNativeSessionsPerAgent.`,
       );
     }
-    const promise = this.create({ key, ...opts }).finally(() =>
-      this.creating.delete(key),
-    );
+    const totalLimit = this.config.maxTotalNativeSessions ?? 16;
+    if (this.count() + browserManager.count() >= totalLimit && browserManager.hasDead()) {
+      await browserManager.reapDead();
+      return this.getOrCreate(opts);
+    }
+    if (this.count() + browserManager.count() >= totalLimit) {
+      throw new Error(`The harness already has ${totalLimit} active Oasis sessions; close one before opening another.`);
+    }
+    const profile = opts.launchOptions.profileDir;
+    if (typeof profile === "string") {
+      for (const existing of this.sessions.values()) {
+        if (!existing.dead && existing.launchOptions?.profileDir === profile) {
+          throw new Error(`Oasis profile ${profile} is already in use by another native session.`);
+        }
+      }
+      for (const pendingProfile of this.creatingProfiles.values()) {
+        if (pendingProfile === profile) {
+          throw new Error(`Oasis profile ${profile} is already in use by another native session.`);
+        }
+      }
+      this.creatingProfiles.set(key, profile);
+    }
+    const startup: { session?: OasisNativeSession; canceled: boolean } = { canceled: false };
+    this.starting.set(key, startup);
+    const promise = this.create({ key, ...opts }, startup).finally(() => {
+      this.creating.delete(key);
+      this.creatingProfiles.delete(key);
+      this.starting.delete(key);
+    });
     this.creating.set(key, promise);
     return promise;
+  }
+
+  private readonly starting = new Map<string, { session?: OasisNativeSession; canceled: boolean }>();
+
+  async cancel(agentKey: string, sessionId: string): Promise<void> {
+    const key = this.key(agentKey, sessionId);
+    const startup = this.starting.get(key);
+    if (startup) {
+      startup.canceled = true;
+      await startup.session?.close();
+      await this.creating.get(key)?.catch(() => undefined);
+      return;
+    }
+    await this.close(agentKey, sessionId);
+  }
+
+  async reapDead(): Promise<void> {
+    const dead = [...this.sessions.entries()].filter(([, session]) => session.dead);
+    await Promise.allSettled(dead.map(async ([key, session]) => {
+      const separator = key.indexOf("\u0000");
+      const agent = key.slice(0, separator);
+      try {
+        await this.closeSession(agent, key.slice(separator + 1), session);
+      } finally {
+        if (this.sessions.get(key) === session) {
+          this.sessions.delete(key);
+          this.byAgent.get(agent)?.delete(key);
+          if (this.byAgent.get(agent)?.size === 0) this.byAgent.delete(agent);
+        }
+      }
+    }));
+  }
+
+  private async closeSession(agentKey: string, sessionId: string, expected: OasisNativeSession): Promise<void> {
+    await expected.close();
+    const key = this.key(agentKey, sessionId);
+    if (this.sessions.get(key) !== expected) return;
+    this.sessions.delete(key);
+    this.byAgent.get(agentKey)?.delete(key);
+    if (this.byAgent.get(agentKey)?.size === 0) this.byAgent.delete(agentKey);
+  }
+
+  private readonly creatingProfiles = new Map<string, string>();
+  private idleTimer: ReturnType<typeof setInterval> | undefined;
+
+  count(): number {
+    return this.sessions.size + this.creating.size;
+  }
+
+  list(agentKey: string): OasisNativeSession[] {
+    return [...this.sessions.values()].filter(
+      (session) => (session as OasisNativeSession & { agentKey?: string }).agentKey === agentKey,
+    );
+  }
+
+  private ensureIdleTimer(): void {
+    if (this.idleTimer) return;
+    this.idleTimer = setInterval(() => {
+      const now = Date.now();
+      const timeout = this.config.idleSessionTimeoutMs ?? 0;
+      for (const [key, session] of this.sessions) {
+        if (timeout <= 0 || session.paused) continue;
+        const last = session.lastUsedAt ?? session.startedAt ?? now;
+        if (now - last < timeout) continue;
+        const separator = key.indexOf("\u0000");
+        void this.close(key.slice(0, separator), key.slice(separator + 1)).catch(() => undefined);
+      }
+      if (this.sessions.size === 0 && this.idleTimer) {
+        clearInterval(this.idleTimer);
+        this.idleTimer = undefined;
+      }
+    }, Math.max(10, Math.min(this.config.idleSessionTimeoutMs || 60_000, 60_000)));
+    this.idleTimer.unref?.();
   }
 
   private async create(opts: {
@@ -328,9 +489,14 @@ class NativeOasisManager {
     cwd: string;
     sessionId: string;
     launchOptions: Record<string, unknown>;
-  }): Promise<OasisNativeSession> {
+  }, startup: { session?: OasisNativeSession; canceled: boolean }): Promise<OasisNativeSession> {
     const runtime = await loadOasisRuntime();
-    const session = new runtime.NativeOasisSession({
+    if (startup.canceled) throw new Error("Native Oasis session was closed during startup.");
+    const Constructor =
+      opts.launchOptions.backend === "sdk"
+        ? runtime.SdkOasisSession
+        : runtime.NativeOasisSession;
+    const session = new Constructor({
       id: opts.sessionId,
       agentKey: opts.agentKey,
       cwd: opts.cwd,
@@ -338,14 +504,17 @@ class NativeOasisManager {
       launchOptions: opts.launchOptions,
       logger: null,
     });
+    startup.session = session;
     await session.start();
-    if (this.closed || this.closingAgents.has(opts.agentKey)) {
+    if (startup.canceled || this.closed || this.closingAgents.has(opts.agentKey)) {
       await session.close();
       throw new Error("Native Oasis session was closed during startup.");
     }
+    session.lastUsedAt = Date.now();
     this.sessions.set(opts.key, session);
     if (!this.byAgent.has(opts.agentKey)) this.byAgent.set(opts.agentKey, new Set());
     this.byAgent.get(opts.agentKey)!.add(opts.key);
+    this.ensureIdleTimer();
     return session;
   }
 
@@ -388,10 +557,7 @@ class NativeOasisManager {
         text: `No active native Oasis session "${sessionId}".`,
       };
     }
-    await session.close();
-    this.sessions.delete(key);
-    this.byAgent.get(agentKey)?.delete(key);
-    if (this.byAgent.get(agentKey)?.size === 0) this.byAgent.delete(agentKey);
+    await this.closeSession(agentKey, sessionId, session);
     return {
       ok: true,
       active: false,
@@ -418,6 +584,37 @@ export function getOasisToolConfig(): OasisToolConfig {
   return config;
 }
 
+/** Update host-level Oasis settings. Existing sessions retain their backend. */
+export function configureOasisTools(
+  settings: Partial<Pick<
+    OasisToolConfig,
+    | "nativeBackend"
+    | "maxTotalNativeSessions"
+    | "maxNativeSessionsPerAgent"
+    | "idleSessionTimeoutMs"
+    | "allowPlaywrightServer"
+  >>,
+): void {
+  if (settings.nativeBackend !== undefined && settings.nativeBackend !== "sdk" && settings.nativeBackend !== "serve") {
+    throw new Error('nativeBackend must be "sdk" or "serve"');
+  }
+  for (const key of ["maxTotalNativeSessions", "maxNativeSessionsPerAgent"] as const) {
+    const value = settings[key];
+    if (value !== undefined && (!Number.isInteger(value) || value < 1)) {
+      throw new Error(`${key} must be a positive integer`);
+    }
+  }
+  if (
+    settings.idleSessionTimeoutMs !== undefined &&
+    (!Number.isFinite(settings.idleSessionTimeoutMs) || settings.idleSessionTimeoutMs < 0)
+  ) {
+    throw new Error("idleSessionTimeoutMs must be a non-negative number");
+  }
+  for (const [key, value] of Object.entries(settings)) {
+    if (value !== undefined) Object.assign(config, { [key]: value });
+  }
+}
+
 export function getOasisBrowserManager(): SessionManager {
   return browserManager;
 }
@@ -427,15 +624,26 @@ export function getOasisNativeManager(): NativeOasisManager {
 }
 
 export async function closeAllOasisToolSessions(): Promise<void> {
-  await Promise.all([browserManager.closeAll(), nativeManager.closeAll()]);
+  const runtime = await loadOasisRuntime();
+  const { closeOasisMcp } = await import("../../../mcp/oasis-mcp.js");
+  await Promise.all([
+    browserManager.closeAll(),
+    nativeManager.closeAll(),
+    runtime.ext.closeOasisPools(),
+    closeOasisMcp(),
+  ]);
 }
 
 export async function closeOasisToolSessionsForAgent(
   agentKey: string,
 ): Promise<void> {
+  const runtime = await loadOasisRuntime();
+  const { closeOasisMcp } = await import("../../../mcp/oasis-mcp.js");
   await Promise.all([
     browserManager.closeAgent(agentKey),
     nativeManager.closeAgent(agentKey),
+    runtime.ext.closeOasisPools(agentKey),
+    closeOasisMcp(agentKey),
   ]);
 }
 

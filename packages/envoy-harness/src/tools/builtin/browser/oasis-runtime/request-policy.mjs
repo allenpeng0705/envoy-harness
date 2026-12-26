@@ -48,8 +48,11 @@ function isPrivateAddress(address) {
   return false
 }
 
-export function createOasisRequestPolicy({ allowPrivateNetwork = false, blockedHostnames = [] } = {}) {
+export function createOasisRequestPolicy({ allowPrivateNetwork = false, allowLan, blockedHostnames = [] } = {}) {
   const allowPrivate = allowPrivateNetwork === true
+  const privateAllowed = isLoopback => allowLan === undefined
+    ? allowPrivate
+    : isLoopback ? allowPrivate || allowLan === true : allowLan === true
   const blocked = (Array.isArray(blockedHostnames) ? blockedHostnames : [])
     .map(value => String(value).trim().toLowerCase())
     .filter(Boolean)
@@ -67,11 +70,11 @@ export function createOasisRequestPolicy({ allowPrivateNetwork = false, blockedH
       const host = hostnameOf(url.hostname)
       const hit = blocked.find(entry => host === entry || host.endsWith(`.${entry}`))
       if (hit !== undefined) return { action: 'deny', reason: `hostname blocked by policy: ${host}` }
-      if (!allowPrivate && (isLoopbackHostname(host) || isPrivateAddress(host))) {
+      if ((isLoopbackHostname(host) || isPrivateAddress(host)) && !privateAllowed(isLoopbackHostname(host))) {
         return { action: 'deny', reason: `private host refused: ${host}` }
       }
       for (const address of request.resolvedAddresses ?? []) {
-        if (!allowPrivate && isPrivateAddress(address)) {
+        if (isPrivateAddress(address) && !privateAllowed(isLoopbackAddress(address))) {
           return { action: 'deny', reason: `private address refused: ${address}` }
         }
       }

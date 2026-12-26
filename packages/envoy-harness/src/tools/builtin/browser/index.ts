@@ -15,12 +15,14 @@ export { browserCloseTool } from "./browser-close.js";
 export {
   oasisBrowserTool,
   oasisPrintTool,
+  oasisBatchTool,
   oasisVisualDiffTool,
   oasisMarkdownPdfTool,
   oasisNativeTool,
   OASIS_TOOLS,
 } from "./oasis-tools.js";
 export {
+  configureOasisTools,
   closeAllOasisToolSessions,
   closeOasisToolSessionsForAgent,
   resetOasisToolManagersForTests,

@@ -61,7 +61,13 @@ oasis_markdown_pdf markdown="# Report\n\n..." title="Report" path=report.pdf opt
 
 Raw HTML is disabled in that path; it adds print-friendly CSS for headings, tables, code, lists, and blockquotes.
 
-For a live page with state that must stay intact, native `oasis serve` has no PDF action. Use `oasis_print` when a fresh load is acceptable, or a Playwright compatibility session:
+For a live page with state that must stay intact, export the current native page:
+
+```text
+oasis_native action=export path=report.pdf params={format:"pdf",preset:"report",pdf:{paperFormat:"A4"}}
+```
+
+Playwright compatibility also supports live PDF export:
 
 ```text
 oasis_browser action=pdf path=report.pdf options={paperFormat:"A4", mediaType:"print", layoutMode:"paged"}

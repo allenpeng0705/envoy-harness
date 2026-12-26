@@ -50,13 +50,30 @@ export interface OasisBridgeSession {
   runExclusive<T>(fn: () => Promise<T>): Promise<T>;
 }
 
+export interface OasisEventBuffer {
+  sequence: number;
+  read(options?: Record<string, unknown>): Record<string, unknown>;
+  summary(): Record<string, unknown> | null;
+  push(type: string, data?: unknown): unknown;
+}
+
 export interface OasisNativeSession {
   id: string;
   dead: boolean;
+  backend?: "sdk" | "serve";
+  paused?: boolean;
+  agentKey?: string;
+  cwd?: string;
+  startedAt?: number;
+  lastUsedAt?: number;
+  events?: OasisEventBuffer;
   launchOptions?: Record<string, unknown>;
   ws: { readyState: number } | null;
+  isActive?(): boolean;
   start(): Promise<void>;
   send(method: string, params?: Record<string, unknown>): Promise<unknown>;
+  invoke?(action: string, params?: Record<string, unknown>): Promise<unknown>;
+  setReadOnly?(readOnly: boolean): void;
   close(): Promise<void>;
 }
 
@@ -108,6 +125,10 @@ export interface OasisRuntime {
   /** Available after {@link loadOasisBridgeSession} has loaded the optional bridge. */
   BridgeBrowserSession?: OasisBridgeSessionConstructor;
   NativeOasisSession: new (opts: Record<string, unknown>) => OasisNativeSession;
+  SdkOasisSession: new (opts: Record<string, unknown>) => OasisNativeSession;
+  // Shared JavaScript runtime modules are copied unchanged into dist.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ext: OasisExtensions;
   runPrint(opts: {
     request: Record<string, unknown>;
     cwd: string;
@@ -131,23 +152,77 @@ export interface OasisRuntime {
   util: OasisUtil;
 }
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export interface OasisAuthStore {
+  save(name: string, state: unknown, ttlHours?: number): Promise<Record<string, unknown>>;
+  load(name: string): Promise<{ cookies: Record<string, unknown>[]; origins: unknown[] }>;
+  list(): Promise<Record<string, unknown>[]>;
+  delete(name: string): Promise<Record<string, unknown>>;
+}
+
+export interface OasisExtensions {
+  AuthStore: new (opts: { cwd: string; agentKey: string }) => OasisAuthStore;
+  cookieMetadata(cookies?: unknown[]): unknown[];
+  validateCookies(cookies: unknown): Record<string, unknown>[];
+  prepareNetworkRules(rules: unknown, opts: { cwd: string; allowOutside?: boolean }): Promise<Record<string, unknown>[]>;
+  validateHeaders(headers: unknown, label?: string): Record<string, string>;
+  prepareWatchers(watchers: unknown, opts: { cwd: string; allowOutside?: boolean }): Promise<Record<string, unknown>[]>;
+  validateTarget(target: unknown, label?: string): unknown;
+  sanitize(value: unknown): unknown;
+  sanitizeDiff(diff: unknown, snapshots?: unknown[]): unknown;
+  buildPdfOptions(options?: Record<string, unknown>): Record<string, unknown>;
+  timelineOptions(options?: Record<string, unknown>): Record<string, unknown> | undefined;
+  runPooledPrint(opts: {
+    request: Record<string, unknown>;
+    cwd: string;
+    config: Record<string, unknown>;
+    signal?: AbortSignal;
+    agentKey: string;
+  }): Promise<Record<string, unknown>>;
+  closeOasisPools(agentKey?: string): Promise<void>;
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
 let cached: Promise<OasisRuntime> | undefined;
 
 export function loadOasisRuntime(): Promise<OasisRuntime> {
   if (cached === undefined) {
     cached = (async () => {
-      const [native, print, visual, markdown, redact, policy, util] =
-        await Promise.all([
+        const [native, print, visual, markdown, redact, policy, util, sdk, auth, network, watchers, events, pdf, pool] =
+          await Promise.all([
           import(runtimeHref("native-oasis.mjs")),
           import(runtimeHref("print.mjs")),
           import(runtimeHref("visual-diff.mjs")),
           import(runtimeHref("markdown.mjs")),
           import(runtimeHref("redact.mjs")),
           import(runtimeHref("request-policy.mjs")),
-          import(runtimeHref("util.mjs")),
-        ]);
-      return {
-        NativeOasisSession: native.NativeOasisSession,
+            import(runtimeHref("util.mjs")),
+            import(runtimeHref("sdk-oasis.mjs")),
+            import(runtimeHref("auth-store.mjs")),
+            import(runtimeHref("network-rules.mjs")),
+            import(runtimeHref("watchers.mjs")),
+            import(runtimeHref("events.mjs")),
+            import(runtimeHref("pdf-options.mjs")),
+            import(runtimeHref("pool.mjs")),
+          ]);
+        return {
+          NativeOasisSession: native.NativeOasisSession,
+          SdkOasisSession: sdk.SdkOasisSession,
+          ext: {
+            AuthStore: auth.AuthStore,
+            cookieMetadata: auth.cookieMetadata,
+            validateCookies: auth.validateCookies,
+            prepareNetworkRules: network.prepareNetworkRules,
+            validateHeaders: network.validateHeaders,
+            prepareWatchers: watchers.prepareWatchers,
+            validateTarget: watchers.validateTarget,
+            sanitize: events.sanitize,
+            sanitizeDiff: events.sanitizeDiff,
+            buildPdfOptions: pdf.buildPdfOptions,
+            timelineOptions: pdf.timelineOptions,
+            runPooledPrint: pool.runPooledPrint,
+            closeOasisPools: pool.closeOasisPools,
+          },
         runPrint: print.runPrint,
         comparePngFiles: visual.comparePngFiles,
         markdownToHtml: markdown.markdownToHtml,
