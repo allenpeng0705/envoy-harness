@@ -21,6 +21,7 @@ import {
 import { resolveWritableEnvoyStateRoot } from "../../paths/state-root.js";
 
 export {
+  defaultDomainPacks,
   domainPacksFromPolicy,
   registerDomainBuiltinTools,
   syncDomainBuiltinToolsForAgent,

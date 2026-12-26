@@ -392,7 +392,7 @@ export async function runPeerServeCli(
     }
     if (args.browserWorker === true) {
       io.stdout.write(
-        "envoy-peer serve: browser-worker mode — advertise capability browser-worker; use an adapter with browser_* tools (EnvoyHarnessAdapter + webdev preset)\n",
+        "envoy-peer serve: browser-worker mode — advertise capability browser-worker; use an adapter with oasis_* / browser_* tools (EnvoyHarnessAdapter + webdev preset)\n",
       );
     }
 

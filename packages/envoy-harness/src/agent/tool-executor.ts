@@ -191,6 +191,12 @@ export interface ToolExecutorContext {
   /** The cwd. Passed to the tool's `ToolContext`. */
   readonly cwd: string;
   /**
+   * Expand webdev/mobile writable roots + network when the model
+   * selects a domain tool. Optional so isolated executor tests stay
+   * unchanged.
+   */
+  readonly ensureDomainAccessForTool?: (toolName: string) => void;
+  /**
    * The live sandbox policy. Read at call time so
    * `/sandbox workspace-write` takes effect on the
    * next tool call (not "next agent construction").
@@ -902,6 +908,7 @@ export class ToolExecutor {
     }
 
     try {
+      this.ctx.ensureDomainAccessForTool?.(call.name);
       // Per-tool wall-clock budget. `read_file`/`write`/`edit`/`git`
       // declared none, so a stuck filesystem or a hung git could hang the
       // turn forever. See `tool-timeout.ts` for the cooperative-then-bounded

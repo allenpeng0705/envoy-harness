@@ -12,7 +12,14 @@ console/network capture, and the headed viewer.
 
 For Flutter / RN / native device loops, see [`mobile.md`](./mobile.md).
 
-## Permission preset
+## Tool selection
+
+`oasis_*` and `browser_*` are on the default catalog. The model selects them
+when a task needs a browser. Hosts do not need a Tools=Browser chip or a
+named preset before the first web task.
+
+The `webdev` preset remains available when a host wants the session to start
+with network access and frontend cache roots already expanded:
 
 ```bash
 envoy-harness --permission-preset webdev --repl
@@ -32,36 +39,25 @@ The `webdev` preset sets:
 | `networkAccess` | `true` |
 | Extra `writableRoots` | `node_modules/.vite`, `node_modules/.cache`, `.next`, `dist`, `.nuxt`, `.output`, `.svelte-kit`, `playwright-report`, `test-results` |
 
-### Gating `oasis_*` and `browser_*`
+### Running `oasis_*` and `browser_*`
 
-Tools run only when one of these is true:
-
-1. Sandbox writable roots include a **high-signal** webdev marker  
-   (`.vite` / `node_modules/.cache` / `.next` / `.nuxt` / `.output` /
-   `.svelte-kit` / `playwright-report`), **or**
-2. `permissionMode = danger-full-access` / `approve-all`, **or**
-3. `ENVOY_WEB_TOOLS=1`
-
-A bare project `dist/` or generic `test-results/` alone does **not** unlock
-the tools (same idea as mobile not treating a bare `…/build` as a Simulator
-root). The preset still *adds* `dist` / `test-results` as writable paths for
-builds; the gate keys off markers that identify a frontend layout.
+The model may call these tools under `read-only`, `workspace-write`, or
+`danger-full-access`. The first domain tool call expands webdev writable
+roots and sets `networkAccess` so Oasis, Vite/Next caches, and localhost
+work. Direct library callers without a sandbox policy still need
+`ENVOY_WEB_TOOLS=1`.
 
 `mobile` and `webdev` share sandbox/approval/auto-run axes. Hosts should keep
 the named preset (`Agent.getPermissionPreset` / ACP `get_policy`) rather than
 inferring from axes alone.
 
-ACP/SDK `session/set_policy { "preset": "webdev" }` and REPL `/preset webdev`
-also register `oasis_*` / `browser_*` on the live catalog. Execute-time gates
-still follow the session policy.
-
 ## Browser tools
 
-Optional dependencies:
+`@oasiswww/browser` ships with envoy-harness and tracks the newest published
+Oasis engine (`pnpm oasis:update` / `node scripts/update-oasis.mjs`).
+Playwright compatibility packages stay optional:
 
 ```bash
-npm i @oasiswww/browser
-# Playwright compatibility only:
 npm i @oasiswww/playwright playwright-core
 ```
 

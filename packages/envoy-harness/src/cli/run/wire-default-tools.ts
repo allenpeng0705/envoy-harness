@@ -1,7 +1,7 @@
 /**
  * Canonical host tool wiring for one-shot / REPL / ACP / MCP server.
  *
- * Coding core (+ spill) → domain packs when unlocked → environment
+ * Coding core (+ spill) → domain packs (model-selected) → environment
  * (jobs/web/terminal/skills) → MCP bridge (deferred) → optional Cordis.
  */
 
@@ -18,7 +18,7 @@ import type { SkillRegistry } from "../../skills/index.js";
 
 import { registerCliBuiltinTools } from "./register-builtin-tools.js";
 import {
-  domainPacksFromPolicy,
+  defaultDomainPacks,
   registerDomainBuiltinTools,
 } from "../../tools/register-domain-tools.js";
 
@@ -90,7 +90,7 @@ export async function wireDefaultTools(
       : {}),
   });
 
-  const domain = domainPacksFromPolicy(runtime.sandboxPolicy);
+  const domain = defaultDomainPacks();
   registerDomainBuiltinTools(tools, domain);
 
   const mcpWire =

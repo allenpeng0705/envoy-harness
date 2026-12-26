@@ -17,7 +17,9 @@
     "verify": "pnpm run build && pnpm -r run typecheck && pnpm -r run test",
     "build:graph": "node scripts/build-workspace.mjs --graph",
     "envoy": "pnpm --filter @envoymesh/envoy-harness run envoy",
-    "clean": "pnpm -r run clean"
+    "clean": "pnpm -r run clean",
+    "oasis:update": "node scripts/update-oasis.mjs",
+    "oasis:check": "node scripts/check-oasis-latest.mjs"
   },
   "devDependencies": {
     "tsx": "^4.19.0",

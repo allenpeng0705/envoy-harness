@@ -21,9 +21,9 @@ import type {
 } from "./session.js";
 
 export const OASIS_MISSING =
-  "Oasis browser runtime is not installed. Run `npm i @oasiswww/browser " +
-  "@oasiswww/playwright playwright-core` (optional dependencies of " +
-  "envoy-harness). Chromium is not used.";
+  "Oasis browser runtime is not installed. Reinstall envoy-harness so " +
+  "`@oasiswww/browser` is present. Playwright compatibility also needs " +
+  "`@oasiswww/playwright playwright-core`. Chromium is not used.";
 
 const MAX_RING = 200;
 const STARTUP_TIMEOUT_MS = 30_000;

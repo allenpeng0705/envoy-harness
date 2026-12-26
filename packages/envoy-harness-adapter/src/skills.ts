@@ -181,11 +181,12 @@ export const ENVOY_HARNESS_SKILLS: ReadonlyArray<SkillDescriptor> = [
   {
     skillId: "browser-debug",
     description:
-      "Browser worker: navigate/snapshot/click/type in Oasis via Playwright, " +
-      "capture screenshots for vision, and inspect console/network for SPA UI debug.",
+      "Browser worker: Oasis native tools first, with Playwright compatibility " +
+      "(`oasis_browser` / `browser_*`) for navigate/snapshot/click/type, " +
+      "screenshots, and console/network inspection.",
     costCeilingUsd: 5.0,
     maxSensitivity: "private",
-    tags: ["web", "browser-worker", "playwright"],
+    tags: ["web", "browser-worker", "oasis"],
   },
 ];
 
@@ -205,6 +206,11 @@ export type EnvoyHarnessToolName =
   | "device_screenshot"
   | "device_ui_tree"
   | "device_test"
+  | "oasis_native"
+  | "oasis_browser"
+  | "oasis_print"
+  | "oasis_visual_diff"
+  | "oasis_markdown_pdf"
   | "browser_navigate"
   | "browser_snapshot"
   | "browser_click"
@@ -270,6 +276,11 @@ export function getToolsForSkill(skillId: string): ReadonlyArray<EnvoyHarnessToo
       return [
         "read_file",
         "bash",
+        "oasis_native",
+        "oasis_browser",
+        "oasis_print",
+        "oasis_visual_diff",
+        "oasis_markdown_pdf",
         "browser_navigate",
         "browser_snapshot",
         "browser_click",

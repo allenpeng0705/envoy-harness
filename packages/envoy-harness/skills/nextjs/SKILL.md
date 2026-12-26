@@ -8,8 +8,8 @@ when-to-use: When working on a Next.js project (next.config / app router), fixin
 
 ## Prerequisites
 
-- Use `--permission-preset webdev` (or `/preset webdev`) so `.next` caches and Oasis browser tools are allowed.
-- Install Oasis once: `npm i @oasiswww/browser`. Add `@oasiswww/playwright playwright-core` only when you need the Playwright compatibility tools. Chromium is not used.
+- Oasis / browser tools are available by default. The first browser tool call expands `.next` cache roots and network access.
+- Oasis ships with envoy-harness (`@oasiswww/browser`). Add `@oasiswww/playwright playwright-core` only when you need the Playwright compatibility tools. Chromium is not used.
 - Long `next dev` / `next build`: prefer background jobs / `job_*` / PTY.
 
 ## Standard loop

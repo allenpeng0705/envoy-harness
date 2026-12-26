@@ -21,6 +21,13 @@ export {
 } from "./policy.js";
 
 export {
+  expandSandboxPolicyForDomainTool,
+  isBrowserDomainTool,
+  isMobileDomainTool,
+  sandboxModeAllowsDomainTools,
+} from "./domain-access.js";
+
+export {
   PERMISSION_PRESETS,
   PermissionPresetNameSchema,
   isPermissionPresetName,

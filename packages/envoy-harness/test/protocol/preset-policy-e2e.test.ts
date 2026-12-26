@@ -90,7 +90,7 @@ describe("e2e: ACP permission presets (mobile / webdev)", () => {
     expect(isMobileDeviceAccessAllowed(agent.sandboxPolicy)).toBe(true);
     agent.setPermissionPreset("webdev");
     expect(isWebBrowserAccessAllowed(agent.sandboxPolicy)).toBe(true);
-    expect(isMobileDeviceAccessAllowed(agent.sandboxPolicy)).toBe(false);
+    expect(isMobileDeviceAccessAllowed(agent.sandboxPolicy)).toBe(true);
     expect(agent.getPermissionPreset()).toBe("webdev");
   });
 

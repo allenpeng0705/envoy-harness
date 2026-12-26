@@ -6,7 +6,9 @@
 import * as os from "node:os";
 import * as path from "node:path";
 
-/** Env override that unlocks `device_*` tools without the mobile preset. */
+import { sandboxModeAllowsDomainTools } from "./domain-mode.js";
+
+/** Env override that unlocks `device_*` tools without a sandbox policy. */
 export const ENVOY_MOBILE_TOOLS_ENV = "ENVOY_MOBILE_TOOLS";
 
 /**
@@ -72,8 +74,12 @@ export function isMobileWritableRoot(root: string): boolean {
 }
 
 /**
- * Gate for first-party `device_*` tools: mobile preset roots,
- * danger-full-access, or explicit `ENVOY_MOBILE_TOOLS=1`.
+ * Gate for first-party `device_*` tools.
+ *
+ * The model may call them under the normal sandbox modes so hosts do not
+ * need a manual Tools=Mobile preset. Direct callers without a policy
+ * still need `ENVOY_MOBILE_TOOLS=1`. High-signal mobile roots remain a
+ * compatibility unlock for older hosts.
  */
 export function isMobileDeviceAccessAllowed(policy?: {
   mode?: string;
@@ -81,7 +87,7 @@ export function isMobileDeviceAccessAllowed(policy?: {
   writableRoots?: ReadonlyArray<string>;
 }): boolean {
   if (process.env[ENVOY_MOBILE_TOOLS_ENV] === "1") return true;
-  if (policy?.mode === "danger-full-access") return true;
+  if (sandboxModeAllowsDomainTools(policy?.mode)) return true;
   const roots = policy?.writableRoots ?? [];
   if (roots.some((r) => isMobileWritableRoot(r))) return true;
   return false;

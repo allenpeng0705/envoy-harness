@@ -26,18 +26,16 @@ The `mobile` preset sets:
 | `networkAccess` | `true` |
 | Extra `writableRoots` | CoreSimulator, Xcode, XCTestDevices, Android SDK / `~/.android` / AVD, project `build/`, `android/…/build`, `ios/build`, `.dart_tool` |
 
-### Gating `device_*`
+### Running `device_*`
 
-Tools run only when one of these is true:
+`device_*` tools are on the default catalog. The model selects them when a
+task needs a simulator or emulator. They run under `read-only`,
+`workspace-write`, or `danger-full-access`. The first `device_*` call expands
+mobile writable roots and sets `networkAccess`. Direct library callers
+without a sandbox policy still need `ENVOY_MOBILE_TOOLS=1`.
 
-1. Sandbox writable roots include a **high-signal** mobile marker
-   (CoreSimulator / Xcode / Android SDK / `.android` / AVD / `.dart_tool` /
-   `android/…/build` / `ios/build`), **or**
-2. `permissionMode = danger-full-access` / `approve-all`, **or**
-3. `ENVOY_MOBILE_TOOLS=1`
-
-A bare path that merely ends in `/build` (for example a project cwd named
-`build`) does **not** unlock the tools.
+The `mobile` preset remains available when a host wants those roots and
+network access from session start.
 
 `mobile` and `webdev` share sandbox/approval/auto-run axes. Prefer the named
 preset from `Agent.getPermissionPreset` / ACP `get_policy`.

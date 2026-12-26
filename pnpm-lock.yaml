@@ -34,6 +34,9 @@ importers:
       '@envoymesh/envoy-process':
         specifier: file:../envoy-process
         version: link:../envoy-process
+      '@oasiswww/browser':
+        specifier: 0.1.0-prealpha.16
+        version: 0.1.0-prealpha.16
       markdown-it:
         specifier: ^15.2.1
         version: 15.2.1
@@ -87,12 +90,9 @@ importers:
       '@envoymesh/envoy-sandbox-win':
         specifier: file:../envoy-sandbox-win
         version: link:../envoy-sandbox-win
-      '@oasiswww/browser':
-        specifier: 0.1.0-prealpha.15
-        version: 0.1.0-prealpha.15
       '@oasiswww/playwright':
         specifier: 0.1.0-prealpha.13
-        version: 0.1.0-prealpha.13(@oasiswww/browser@0.1.0-prealpha.15)(playwright-core@1.65.1)
+        version: 0.1.0-prealpha.13(@oasiswww/browser@0.1.0-prealpha.16)(playwright-core@1.65.1)
       node-pty:
         specifier: ^1.0.0
         version: 1.1.0
@@ -1478,14 +1478,20 @@ packages:
     cpu: [x64]
     os: [linux]
 
+  '@oasiswww/browser-win32-arm64@0.1.0-prealpha.13':
+    resolution: {integrity: sha512-XhRKM7MZ35/Y2Dao5kycMmbuGXjM26LALXfSgbDNcszjISKnAT9njvi8yiI1QxjMog/+lSn2/2N0Kj0AYfRm0Q==}
+    engines: {node: '>=22.12.0'}
+    cpu: [arm64]
+    os: [win32]
+
   '@oasiswww/browser-win32-x64@0.1.0-prealpha.5':
     resolution: {integrity: sha512-Q4Jmf0CS7N/rzhC0hcYn2xN87ATe6gCPkmzWhGQcIheqiiPgyENhbNdSU7XmQPsSNJOkAXmIr30hcYjLpb7kew==}
     engines: {node: '>=22.12.0'}
     cpu: [x64]
     os: [win32]
 
-  '@oasiswww/browser@0.1.0-prealpha.15':
-    resolution: {integrity: sha512-Bc5ERYw2Kt/19VrqXNvShaaAM9htLXe0rPsUdwson2KCZRq9yKg5P0qSdgF+md7u47wPG1imH1hRfhZ4YPCtlg==}
+  '@oasiswww/browser@0.1.0-prealpha.16':
+    resolution: {integrity: sha512-v7txEFklidxC09nyLcQymHPzBG/p5aWtpjxeFt31H2xqqQzhXUNHQEAc0Int5qwGHS2CqmlC42uV7KDYMXSNOA==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -3112,10 +3118,13 @@ snapshots:
   '@oasiswww/browser-linux-x64@0.1.0-prealpha.12':
     optional: true
 
+  '@oasiswww/browser-win32-arm64@0.1.0-prealpha.13':
+    optional: true
+
   '@oasiswww/browser-win32-x64@0.1.0-prealpha.5':
     optional: true
 
-  '@oasiswww/browser@0.1.0-prealpha.15':
+  '@oasiswww/browser@0.1.0-prealpha.16':
     dependencies:
       entities: 8.0.0
       parse5: 8.0.1
@@ -3126,15 +3135,15 @@ snapshots:
       '@oasiswww/browser-darwin-arm64': 0.1.0-prealpha.10
       '@oasiswww/browser-linux-arm64': 0.1.0-prealpha.13
       '@oasiswww/browser-linux-x64': 0.1.0-prealpha.12
+      '@oasiswww/browser-win32-arm64': 0.1.0-prealpha.13
       '@oasiswww/browser-win32-x64': 0.1.0-prealpha.5
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
-    optional: true
 
-  '@oasiswww/playwright@0.1.0-prealpha.13(@oasiswww/browser@0.1.0-prealpha.15)(playwright-core@1.65.1)':
+  '@oasiswww/playwright@0.1.0-prealpha.13(@oasiswww/browser@0.1.0-prealpha.16)(playwright-core@1.65.1)':
     dependencies:
-      '@oasiswww/browser': 0.1.0-prealpha.15
+      '@oasiswww/browser': 0.1.0-prealpha.16
       ws: 8.21.3
     optionalDependencies:
       playwright-core: 1.65.1
@@ -3393,8 +3402,7 @@ snapshots:
 
   electron-to-chromium@1.5.422: {}
 
-  entities@8.0.0:
-    optional: true
+  entities@8.0.0: {}
 
   entities@8.1.0: {}
 
@@ -3582,8 +3590,7 @@ snapshots:
 
   parse5@8.0.1:
     dependencies:
-      entities: 8.0.0
-    optional: true
+      entities: 8.1.0
 
   pathe@1.1.2: {}
 
@@ -3606,7 +3613,6 @@ snapshots:
     dependencies:
       robust-predicates: 3.0.3
       splaytree: 3.2.4
-    optional: true
 
   postcss@8.5.26:
     dependencies:
@@ -3632,8 +3638,7 @@ snapshots:
 
   readdirp@5.1.1: {}
 
-  robust-predicates@3.0.3:
-    optional: true
+  robust-predicates@3.0.3: {}
 
   rollup@4.62.4:
     dependencies:
@@ -3670,7 +3675,6 @@ snapshots:
   saxes@6.0.0:
     dependencies:
       xmlchars: 2.2.0
-    optional: true
 
   scheduler@0.23.2:
     dependencies:
@@ -3684,8 +3688,7 @@ snapshots:
 
   source-map-js@1.2.1: {}
 
-  splaytree@3.2.4:
-    optional: true
+  splaytree@3.2.4: {}
 
   stackback@0.0.2: {}
 
@@ -3809,8 +3812,7 @@ snapshots:
 
   ws@8.21.3: {}
 
-  xmlchars@2.2.0:
-    optional: true
+  xmlchars@2.2.0: {}
 
   yallist@3.1.1: {}
 

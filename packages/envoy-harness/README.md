@@ -97,8 +97,8 @@ envoy-harness --repl --provider openai --model gpt-4o
 envoy> /help
 envoy> explain the auth module
 envoy> /preset safe
-envoy> /preset mobile          # Flutter / RN / native → device_*
-envoy> /preset webdev          # Vite / Next / SPA → browser_*
+envoy> /preset mobile          # optional: start with Simulator/SDK roots
+envoy> /preset webdev          # optional: start with Vite/Next caches + network
 envoy> /agents                 # local sub-agents from task
 envoy> /quit
 

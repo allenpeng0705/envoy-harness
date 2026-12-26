@@ -9,7 +9,7 @@
  *    a NEW `InMemorySession` (independent id, own
  *    AGENTS.md, own hooks).
  * 3. The default factory wires the parent's model +
- *    `read-only` permission + `BUILTIN_TOOLS`.
+ *    `read-only` permission + `ALL_BUILTIN_TOOLS`.
  * 4. `LocalMeshSubmitter.submit` runs the agent
  *    and returns a `SubagentResult` with the
  *    expected fields.
@@ -104,6 +104,18 @@ describe("defaultBuildSubagentFactory", () => {
     // runs against the model.
     const agent = build(subagentInput());
     expect(agent).toBeInstanceOf(Agent);
+  });
+
+  it("registers domain tools so a sub-agent can select Oasis and device tools", () => {
+    const build = defaultBuildSubagentFactory({
+      model: scriptedModel([{ content: [textBlock("ok")] }]),
+    });
+    const agent = build(subagentInput());
+    expect(agent.tools.get("oasis_native")).toBeDefined();
+    expect(agent.tools.get("oasis_browser")).toBeDefined();
+    expect(agent.tools.get("browser_navigate")).toBeDefined();
+    expect(agent.tools.get("device_list")).toBeDefined();
+    expect(agent.sandboxPolicy.mode).toBe("read-only");
   });
 
   it("defaults permissionMode to read-only (the sub-agent's own policy)", () => {

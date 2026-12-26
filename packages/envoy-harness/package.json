@@ -53,6 +53,7 @@
   ],
   "dependencies": {
     "@envoymesh/envoy-process": "file:../envoy-process",
+    "@oasiswww/browser": "0.1.0-prealpha.16",
     "markdown-it": "^15.2.1",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",
@@ -65,13 +66,12 @@
     "@envoymesh/envoy-harness-peer": "file:../envoy-harness-peer",
     "@envoymesh/envoy-harness-tui": "file:../envoy-harness-tui",
     "@envoymesh/envoy-sandbox-win": "file:../envoy-sandbox-win",
-    "@oasiswww/browser": "0.1.0-prealpha.15",
     "@oasiswww/playwright": "0.1.0-prealpha.13",
     "node-pty": "^1.0.0",
     "playwright-core": ">=1.49.0"
   },
   "peerDependencies": {
-    "@oasiswww/browser": "0.1.0-prealpha.15",
+    "@oasiswww/browser": "0.1.0-prealpha.16",
     "@oasiswww/playwright": "0.1.0-prealpha.13",
     "playwright-core": ">=1.49.0"
   },
@@ -89,7 +89,7 @@
   "devDependencies": {
     "@envoymesh/envoy-harness-cordis": "file:../envoy-harness-cordis",
     "@envoymesh/envoy-harness-peer": "file:../envoy-harness-peer",
-    "@oasiswww/browser": "0.1.0-prealpha.15",
+    "@oasiswww/browser": "0.1.0-prealpha.16",
     "@oasiswww/playwright": "0.1.0-prealpha.13",
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^22.10.0",

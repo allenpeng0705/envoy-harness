@@ -13,15 +13,24 @@ import type { ParsedArgs } from "../argv.js";
 import { makeEmptyRunResult } from "./helpers.js";
 import type { RunResult } from "./types.js";
 
-export async function runMcpServerDispatch(
-  parsed: Extract<ParsedArgs, { subcommand: "mcp" }>,
-  stdout: NodeJS.WritableStream,
-): Promise<RunResult> {
+export async function createMcpServerTools(): Promise<ToolRegistry> {
   const tools = new ToolRegistry();
   const { registerCliBuiltinTools } = await import(
     "./register-builtin-tools.js"
   );
   registerCliBuiltinTools(tools);
+  const { defaultDomainPacks, registerDomainBuiltinTools } = await import(
+    "../../tools/register-domain-tools.js"
+  );
+  registerDomainBuiltinTools(tools, defaultDomainPacks());
+  return tools;
+}
+
+export async function runMcpServerDispatch(
+  parsed: Extract<ParsedArgs, { subcommand: "mcp" }>,
+  stdout: NodeJS.WritableStream,
+): Promise<RunResult> {
+  const tools = await createMcpServerTools();
   const cwd = parsed.cwd ?? process.cwd();
   const session = new InMemorySession("mcp-server", {
     cwd,

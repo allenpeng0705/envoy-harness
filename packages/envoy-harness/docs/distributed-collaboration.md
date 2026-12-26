@@ -108,7 +108,7 @@ See [`mobile.md`](./mobile.md).
 
 A host with Oasis can advertise capability `browser-worker` and expose
 native-first `oasis_*` tools plus Playwright compatibility `browser_*`
-(`browser-debug` on the adapter still maps to `browser_*`; worker agent
+(`browser-debug` on the adapter maps to `oasis_*` / `browser_*`; worker agent
 uses `--permission-preset webdev`).
 
 ```sh

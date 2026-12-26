@@ -210,13 +210,27 @@ describe("e2e: browser_* UI-debug loop (mocked Playwright)", () => {
     expect(calls[1]).toEqual({ url: "http://127.0.0.1:5173/about" });
   });
 
-  it("refuses browser tools without webdev gate", async () => {
+  it("refuses browser tools without a sandbox policy", async () => {
     setBrowserSessionManager(mockManager(mockPage()));
     const denied = await browserNavigateTool.execute(
       { url: "http://127.0.0.1/" },
       {
         cwd: "/tmp/spa",
         session: { id: "no" } as Session,
+        abortSignal: new AbortController().signal,
+      },
+    );
+    expect(denied.isError).toBe(true);
+    expect(String(denied.content)).toContain("sandbox policy");
+  });
+
+  it("allows browser tools on workspace-write without a webdev preset", async () => {
+    setBrowserSessionManager(mockManager(mockPage()));
+    const nav = await browserNavigateTool.execute(
+      { url: "http://127.0.0.1/" },
+      {
+        cwd: "/tmp/spa",
+        session: { id: "open" } as Session,
         abortSignal: new AbortController().signal,
         sandboxPolicy: {
           mode: "workspace-write",
@@ -228,8 +242,8 @@ describe("e2e: browser_* UI-debug loop (mocked Playwright)", () => {
         },
       },
     );
-    expect(denied.isError).toBe(true);
-    expect(String(denied.content)).toContain("permission-preset webdev");
+    expect(nav.isError).toBeUndefined();
+    expect(String(nav.content)).toContain("Navigated");
   });
 
   it("notes missing refs when snapshot is text only", async () => {

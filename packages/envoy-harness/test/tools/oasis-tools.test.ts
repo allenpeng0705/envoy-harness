@@ -190,8 +190,12 @@ describe("oasis_* registration", () => {
 });
 
 describe("oasis_* gate", () => {
-  it("refuses every oasis tool without webdev access", async () => {
-    const ctx = lockedCtx(cwd);
+  it("refuses every oasis tool without a sandbox policy", async () => {
+    const ctx: ToolContext = {
+      cwd,
+      session: { id: "oasis-locked" } as Session,
+      abortSignal: new AbortController().signal,
+    };
     const results = await Promise.all([
       oasisBrowserTool.execute({ action: "status" }, ctx),
       oasisPrintTool.execute({ html: "<p>x</p>" }, ctx),
@@ -201,8 +205,16 @@ describe("oasis_* gate", () => {
     ]);
     for (const result of results) {
       expect(result.isError).toBe(true);
-      expect(String(result.content)).toContain("permission-preset webdev");
+      expect(String(result.content)).toContain("sandbox policy");
     }
+  });
+
+  it("allows oasis status on workspace-write without a webdev preset", async () => {
+    const ctx = lockedCtx(cwd);
+    const browser = await oasisBrowserTool.execute({ action: "status" }, ctx);
+    const native = await oasisNativeTool.execute({ action: "status" }, ctx);
+    expect(browser.isError).toBeUndefined();
+    expect(native.isError).toBeUndefined();
   });
 });
 

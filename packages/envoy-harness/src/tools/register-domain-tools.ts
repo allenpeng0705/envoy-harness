@@ -1,8 +1,8 @@
 /**
- * Domain packs (`oasis_*` / `browser_*` / `device_*`) stay out of the
- * default catalog until the live sandbox policy (or env) unlocks them.
- * Hosts must re-sync after `set_policy` / `/preset` because ACP builds
- * the registry once at process start.
+ * Domain packs (`oasis_*` / `browser_*` / `device_*`) are registered on
+ * the default catalog so the model can select them. Hosts may still
+ * re-sync after `set_policy` / `/preset`; packs are never removed
+ * mid-process because ACP builds the registry once at process start.
  */
 
 import type { SandboxPolicy } from "../types.js";
@@ -12,8 +12,8 @@ import { isWebBrowserAccessAllowed } from "../permissions/webdev-roots.js";
 import { isMobileDeviceAccessAllowed } from "../permissions/mobile-roots.js";
 
 /**
- * Register browser_* / oasis_* / device_* only when requested.
- * Already-registered names are skipped so a later policy unlock can
+ * Register browser_* / oasis_* / device_* when requested.
+ * Already-registered names are skipped so a later sync can
  * add missing packs without throwing DuplicateToolError.
  */
 export function registerDomainBuiltinTools(
@@ -43,15 +43,19 @@ export function domainPacksFromPolicy(policy: SandboxPolicy): {
   };
 }
 
+/** Default domain packs: the model chooses `oasis_*` / `browser_*` / `device_*`. */
+export function defaultDomainPacks(): { browser: boolean; mobile: boolean } {
+  return { browser: true, mobile: true };
+}
+
 /**
- * Add newly unlocked domain tools to the agent's registry.
- * Packs are never removed mid-process: execute-time gates still
- * follow the live policy, and ACP sessions share one catalog.
+ * Keep domain tools on the agent's registry.
+ * Packs are never removed mid-process; ACP sessions share one catalog.
  */
 export function syncDomainBuiltinToolsForAgent(agent: {
   tools?: ToolRegistry;
   sandboxPolicy?: SandboxPolicy;
 }): void {
-  if (agent.tools === undefined || agent.sandboxPolicy === undefined) return;
-  registerDomainBuiltinTools(agent.tools, domainPacksFromPolicy(agent.sandboxPolicy));
+  if (agent.tools === undefined) return;
+  registerDomainBuiltinTools(agent.tools, defaultDomainPacks());
 }

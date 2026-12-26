@@ -47,7 +47,7 @@
 
 import { Agent } from "../agent.js";
 import type { RetryPolicy } from "../llm/retry.js";
-import { BUILTIN_TOOLS } from "../tools/builtin/index.js";
+import { ALL_BUILTIN_TOOLS } from "../tools/builtin/index.js";
 import { HookRegistry } from "../hooks/index.js";
 import { InMemorySession, newSessionId } from "../session.js";
 import { ToolRegistry } from "../tools/index.js";
@@ -242,7 +242,7 @@ export class LocalMeshSubmitter
 }
 
 // ---------------------------------------------------------------------------
-// Default factory: a fresh local session with BUILTIN_TOOLS + read-only
+// Default factory: a fresh local session with ALL_BUILTIN_TOOLS + read-only
 // ---------------------------------------------------------------------------
 
 /** Options for the default factory. */
@@ -331,7 +331,7 @@ export interface DefaultBuildSubagentFactoryOptions {
 
 /**
  * The default `buildSubagent` factory: a fresh
- * `InMemorySession` + the BUILTIN_TOOLS + the given
+ * `InMemorySession` + `ALL_BUILTIN_TOOLS` + the given
  * model + read-only permission. The host can
  * override per sub-agent by injecting a different
  * factory.
@@ -359,7 +359,7 @@ export function defaultBuildSubagentFactory(
       startedAt: new Date().toISOString(),
     });
     const tools = new ToolRegistry();
-    for (const t of BUILTIN_TOOLS) tools.register(t);
+    for (const t of ALL_BUILTIN_TOOLS) tools.register(t);
     const hooks = new HookRegistry();
     const systemPrompt = [
       prefix,

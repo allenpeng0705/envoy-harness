@@ -36,20 +36,42 @@ afterEach(() => {
 });
 
 describe("device_* gate", () => {
-  it("refuses without mobile roots / env", async () => {
-    const result = await deviceListTool.execute({}, {
-      ...ctx(),
-      sandboxPolicy: {
-        mode: "workspace-write",
-        approval: "on-request",
-        backend: "none",
-        writableRoots: ["/tmp/proj"],
-        networkAccess: false,
-        slashTmpWritable: true,
-      },
-    });
+  it("refuses a direct call with no sandbox policy", async () => {
+    const { sandboxPolicy: _policy, ...bare } = ctx();
+    const result = await deviceListTool.execute({}, bare);
     expect(result.isError).toBe(true);
-    expect(String(result.content)).toContain("permission-preset mobile");
+    expect(String(result.content)).toContain("sandbox policy");
+  });
+
+  it("allows workspace-write without a mobile preset", async () => {
+    setHostCommandRunner(async (argv): Promise<HostCommandResult> => {
+      if (argv.includes("simctl")) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ devices: { "iOS 18": [] } }),
+          stderr: "",
+        };
+      }
+      if (argv[0] === "adb") {
+        return { code: 0, stdout: "List of devices\n", stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: `unexpected ${argv.join(" ")}` };
+    });
+    const result = await deviceListTool.execute(
+      {},
+      {
+        ...ctx(),
+        sandboxPolicy: {
+          mode: "workspace-write",
+          approval: "on-request",
+          backend: "none",
+          writableRoots: ["/tmp/proj"],
+          networkAccess: false,
+          slashTmpWritable: true,
+        },
+      },
+    );
+    expect(result.isError).toBeUndefined();
   });
 });
 

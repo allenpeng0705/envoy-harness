@@ -65,7 +65,7 @@ import type {
 
 import {
   Agent,
-  BUILTIN_TOOLS,
+  ALL_BUILTIN_TOOLS,
   HookRegistry,
   InMemorySession,
   installToolPermissionAskHook,
@@ -393,7 +393,7 @@ function describeArtifact(named: { key: string; artifact: unknown }): string {
  * Build a default `buildAgent` factory. The factory:
  * 1. Creates a fresh `Session` per `execute()`.
  * 2. Builds a `ToolRegistry` with the skill's tool subset
- *    from `BUILTIN_TOOLS`.
+ *    from `ALL_BUILTIN_TOOLS` (coding + Oasis/browser + mobile).
  * 3. Constructs an `Agent` with the model, registry, and
  *    cost ceiling.
  *
@@ -476,8 +476,8 @@ export function defaultBuildAgentFactory(opts: {
     });
     const toolNames = new Set(getToolsForSkill(skillId));
     const tools = new ToolRegistry();
-    // Standard BUILTIN tools (read_file, bash, etc.).
-    for (const t of BUILTIN_TOOLS) {
+    // Coding tools plus domain packs (`oasis_*` / `browser_*` / `device_*`).
+    for (const t of ALL_BUILTIN_TOOLS) {
       if (toolNames.has(t.name as import("./skills.js").EnvoyHarnessToolName)) {
         tools.register(t);
       }

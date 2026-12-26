@@ -47,11 +47,11 @@ describe("readOnlyPolicyPreservingDomainRoots", () => {
     expect(isMobileDeviceAccessAllowed(forced)).toBe(true);
   });
 
-  it("bare workspace-write without domain roots stays gated off", () => {
+  it("bare workspace-write without domain roots still allows model-selected tools", () => {
     const live = policyFromMode("workspace-write", "/tmp/spa");
     const forced = readOnlyPolicyPreservingDomainRoots(live, "/tmp/spa");
     expect(forced.writableRoots).toEqual([]);
-    expect(isWebBrowserAccessAllowed(forced)).toBe(false);
-    expect(isMobileDeviceAccessAllowed(forced)).toBe(false);
+    expect(isWebBrowserAccessAllowed(forced)).toBe(true);
+    expect(isMobileDeviceAccessAllowed(forced)).toBe(true);
   });
 });

@@ -57,6 +57,7 @@ import {
   policyFromMode,
   readOnlyPolicyPreservingDomainRoots,
 } from "./permissions/policy.js";
+import { expandSandboxPolicyForDomainTool } from "./permissions/domain-access.js";
 import type { AutoRunPolicy } from "./permissions/auto-run.js";
 import {
   matchPermissionPreset,
@@ -1605,10 +1606,13 @@ export class Agent {
       tools: this.tools,
       session: this.session,
       cwd: this.cwd,
+      ensureDomainAccessForTool: (toolName) => {
+        this.ensureDomainAccessForTool(toolName);
+      },
       getSandboxPolicy: () => {
         // R4.6: plan/review force read-only for bash validators even
         // when the host's configured sandbox is writeable — but keep
-        // webdev/mobile domain roots so browser_*/device_* stay gated on.
+        // webdev/mobile domain roots so browser/device work can still write caches.
         const kind = this.session.getCollaborationMode().kind;
         if (modeForcesReadOnly(kind)) {
           return readOnlyPolicyPreservingDomainRoots(
@@ -2767,6 +2771,19 @@ export class Agent {
     this.autoRun = preset.autoRun;
     this.permissionPresetName = preset.name;
     return preset;
+  }
+
+  /**
+   * When the model calls `oasis_*` / `browser_*` / `device_*`, expand the
+   * matching writable roots and network bit on the live sandbox policy.
+   * Does not rename the permission preset.
+   */
+  ensureDomainAccessForTool(toolName: string): void {
+    this.sandboxPolicy = expandSandboxPolicyForDomainTool(
+      this.sandboxPolicy,
+      toolName,
+      this.cwd,
+    );
   }
 
   /**

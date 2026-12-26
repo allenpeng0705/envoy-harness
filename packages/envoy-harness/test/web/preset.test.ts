@@ -54,7 +54,7 @@ describe("webdev permission preset", () => {
     );
     expect(isWebdevWritableRoot("/Users/dev/spa")).toBe(false);
     expect(isWebdevWritableRoot("/Users/dev/build")).toBe(false);
-    // Bare …/dist must not unlock browser_* (Rust/Python/etc. projects).
+    // Bare …/dist is not a high-signal webdev marker.
     expect(isWebdevWritableRoot("/Users/dev/crate/dist")).toBe(false);
     expect(isWebdevWritableRoot("/tmp/app/test-results")).toBe(false);
     expect(
@@ -63,7 +63,7 @@ describe("webdev permission preset", () => {
         networkAccess: false,
         writableRoots: ["/Users/dev/spa", "/Users/dev/crate/dist"],
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(isWebdevWritableRoot("/tmp/app/.next")).toBe(true);
     expect(isWebdevWritableRoot("/tmp/app/.output")).toBe(true);
     expect(isWebdevWritableRoot("/tmp/app/node_modules/.vite")).toBe(true);

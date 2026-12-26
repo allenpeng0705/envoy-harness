@@ -316,7 +316,7 @@ Industry sketches usually start with six tools. envoy ships those under slightly
 | `glob_search` | `glob` | |
 | `Bash` | `bash` | Always goes through permission + sandbox policy |
 
-**Extras that matter in practice:** `apply_patch`, read-only `git`, `browser_*` / `device_*` (registered only when webdev/mobile unlocked), `task` / collaboration aliases, jobs, `todo_write`. Default model catalog is the **coding core**; MCP and `web_search`/`web_fetch` are **deferred** until `tool_search` grants them on CLI hosts.
+**Extras that matter in practice:** `apply_patch`, read-only `git`, `oasis_*` / `browser_*` / `device_*` (on the default catalog; the model selects them), `task` / collaboration aliases, jobs, `todo_write`. MCP and `web_search`/`web_fetch` are **deferred** until `tool_search` grants them on CLI hosts.
 
 #### How to study the code with this map
 
@@ -1833,7 +1833,7 @@ Tools are typed; the agent loop never calls raw functions. Each tool has an inpu
 | `task` | Spawn a sub-agent (mesh-native) | `read-only` | 0.005 (orchestration) |
 | `mcp__*` | MCP tools (bridged, deferred until `tool_search` on CLI) | per-tool | per-tool |
 
-**Catalog policy:** coding core (`CODING_BUILTIN_TOOLS`) is always model-facing. `browser_*` / `device_*` register only when the sandbox policy unlocks webdev/mobile. MCP bridge tools (and `web_search` / `web_fetch`) are deferred on CLI/ACP; enable via `tool_search`.
+**Catalog policy:** coding core (`CODING_BUILTIN_TOOLS`) plus `oasis_*` / `browser_*` / `device_*` are model-facing on the default catalog. The first domain tool call expands matching writable roots and network. MCP bridge tools (and `web_search` / `web_fetch`) are deferred on CLI/ACP; enable via `tool_search`.
 
 ### 10.2 The git tool (read-only)
 

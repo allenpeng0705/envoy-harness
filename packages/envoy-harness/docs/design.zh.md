@@ -309,7 +309,7 @@ Cₜ → I → oₜ → Cₜ₊₁        oₜ 参与构成 Cₜ₊₁ 的成因
 | `glob_search` | `glob` | |
 | `Bash` | `bash` | 始终经过 permission + sandbox |
 
-**实践中重要的扩展:** `apply_patch`、只读 `git`、`browser_*` / `device_*`(仅在 webdev/mobile 解锁时注册)、`task` / 协作别名、jobs、`todo_write`。默认模型目录是**编码核心**;MCP 与 `web_search`/`web_fetch` 在 CLI host 上为 **deferred**,需 `tool_search` 授予。
+**实践中重要的扩展:** `apply_patch`、只读 `git`、`oasis_*` / `browser_*` / `device_*`(默认目录中由模型选用)、`task` / 协作别名、jobs、`todo_write`。MCP 与 `web_search`/`web_fetch` 在 CLI host 上为 **deferred**,需 `tool_search` 授予。
 
 #### 用这张地图读代码
 
@@ -1823,7 +1823,7 @@ Tools 是类型化的;agent loop 从不调原始函数。每个 tool 有 input s
 | `task` | 派生 sub-agent(mesh-native)| `read-only` | 0.005 |
 | `mcp__*` | MCP tools(桥接;CLI 上 deferred 至 `tool_search`)| per-tool | per-tool |
 
-**目录策略:** 编码核心(`CODING_BUILTIN_TOOLS`)始终对模型可见。`browser_*` / `device_*` 仅在 sandbox policy 解锁 webdev/mobile 时注册。MCP 与 `web_search` / `web_fetch` 在 CLI/ACP 上 deferred,经 `tool_search` 授予。
+**目录策略:** 编码核心(`CODING_BUILTIN_TOOLS`)以及 `oasis_*` / `browser_*` / `device_*` 在默认目录中对模型可见。首次调用领域工具时扩展对应可写根与网络。MCP 与 `web_search` / `web_fetch` 在 CLI/ACP 上 deferred,经 `tool_search` 授予。
 
 ### 10.2 git tool(只读)
 

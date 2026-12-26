@@ -2,8 +2,8 @@
  * ACP/SDK session/set_policy and session/get_policy.
  *
  * Kept out of agent-backend.ts so that file stays nearer the module-size
- * cap. Domain tools are registered after a policy unlock because ACP
- * builds the catalog once at process start.
+ * cap. Domain tools stay on the catalog after set_policy because ACP
+ * builds the registry once at process start.
  */
 
 import type { AutoRunPolicy } from "../permissions/auto-run.js";

@@ -75,12 +75,11 @@ describe("registerDomainBuiltinTools", () => {
     expect(tools.get("device_list")).toBeDefined();
   });
 
-  it("domainPacksFromPolicy follows webdev preset roots", () => {
-    const runtime = resolveAgentRuntimeConfig("/tmp/spa", {
-      permissionPreset: "webdev",
-    });
+  it("domainPacksFromPolicy allows both packs on default workspace-write", () => {
+    const runtime = resolveAgentRuntimeConfig("/tmp/spa", {});
     const packs = domainPacksFromPolicy(runtime.sandboxPolicy);
     expect(packs.browser).toBe(true);
+    expect(packs.mobile).toBe(true);
   });
 });
 

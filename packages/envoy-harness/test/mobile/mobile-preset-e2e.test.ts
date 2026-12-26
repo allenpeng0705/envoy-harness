@@ -75,7 +75,7 @@ describe("e2e: mobile permission preset", () => {
     });
     agent.setPermissionPreset("mobile");
     expect(isMobileDeviceAccessAllowed(agent.sandboxPolicy)).toBe(true);
-    expect(isWebBrowserAccessAllowed(agent.sandboxPolicy)).toBe(false);
+    expect(isWebBrowserAccessAllowed(agent.sandboxPolicy)).toBe(true);
 
     dispose();
     pair.close();

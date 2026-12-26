@@ -8,7 +8,7 @@ when-to-use: When working on a Flutter project (pubspec.yaml), running on iOS Si
 
 ## Prerequisites
 
-- Use `--permission-preset mobile` (or `/preset mobile`) so Simulator/SDK roots and `device_*` tools are allowed.
+- `device_*` tools are available by default. The first device tool call expands Simulator/SDK roots and network access.
 - Long boots/builds: prefer `bash` with background jobs / `job_*` / PTY — do not block the turn on multi-minute Gradle/Xcode compiles.
 
 ## Standard loop

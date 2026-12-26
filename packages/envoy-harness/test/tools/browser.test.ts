@@ -115,7 +115,19 @@ describe("browser_* Playwright compatibility copy", () => {
 });
 
 describe("browser_* gate", () => {
-  it("refuses without webdev roots / env", async () => {
+  it("refuses a direct call with no sandbox policy", async () => {
+    const { sandboxPolicy: _policy, ...bare } = ctx();
+    const result = await browserNavigateTool.execute(
+      { url: "http://localhost:5173" },
+      bare,
+    );
+    expect(result.isError).toBe(true);
+    expect(String(result.content)).toContain("sandbox policy");
+  });
+
+  it("allows workspace-write without a webdev preset", async () => {
+    const page = mockPage();
+    setBrowserSessionManager(mockManager(page));
     const result = await browserNavigateTool.execute(
       { url: "http://localhost:5173" },
       {
@@ -130,8 +142,8 @@ describe("browser_* gate", () => {
         },
       },
     );
-    expect(result.isError).toBe(true);
-    expect(String(result.content)).toContain("permission-preset webdev");
+    expect(result.isError).toBeUndefined();
+    expect(String(result.content)).toContain("Navigated");
   });
 });
 

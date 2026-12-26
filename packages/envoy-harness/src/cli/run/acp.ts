@@ -212,8 +212,8 @@ async function resolveAcpBackend(
     const tools = new ToolRegistry();
     const { wireDefaultTools } = await import("./wire-default-tools.js");
     // Shared registry for the ACP process lifetime; spill isolates by
-    // ctx.session.id at write time. Domain packs start from process config
-    // and are added later if set_policy /preset unlocks webdev or mobile.
+    // ctx.session.id at write time. Domain packs are on the default
+    // catalog so the model can select oasis_* / browser_* / device_*.
     const wired = await wireDefaultTools({
       tools,
       cwd: defaultCwd,

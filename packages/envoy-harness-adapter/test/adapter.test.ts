@@ -462,10 +462,44 @@ describe("defaultBuildAgentFactory", () => {
     expect(getToolsForSkill("code-review")).toEqual(["read_file"]);
     // Read+write skill → both
     expect(getToolsForSkill("code-edit")).toEqual(["read_file", "bash"]);
-    // The factory is a function; the underlying BUILTIN_TOOLS
+    // The factory is a function; the underlying ALL_BUILTIN_TOOLS
     // are used. We don't run the factory here (would require
     // a real Agent + model). Just verify the catalog.
     expect(typeof factory).toBe("function");
+  });
+
+  it("registers Oasis, Playwright, and device tools for domain skills", () => {
+    const model = scriptedModel([]);
+    const factory = defaultBuildAgentFactory({ model });
+    const signal = new AbortController().signal;
+    const browser = factory({
+      skillId: "browser-debug",
+      objective: "inspect the page",
+      costCeilingUsd: 1,
+      signal,
+    });
+    expect(browser.tools.get("oasis_native")).toBeDefined();
+    expect(browser.tools.get("oasis_browser")).toBeDefined();
+    expect(browser.tools.get("browser_navigate")).toBeDefined();
+    expect(browser.tools.get("device_list")).toBeUndefined();
+
+    const mobile = factory({
+      skillId: "device-debug",
+      objective: "list simulators",
+      costCeilingUsd: 1,
+      signal,
+    });
+    expect(mobile.tools.get("device_list")).toBeDefined();
+    expect(mobile.tools.get("oasis_native")).toBeUndefined();
+
+    const review = factory({
+      skillId: "code-review",
+      objective: "review",
+      costCeilingUsd: 1,
+      signal,
+    });
+    expect(review.tools.get("oasis_native")).toBeUndefined();
+    expect(review.tools.get("browser_navigate")).toBeUndefined();
   });
 
   it("respects isReadOnlySkill (read-only skills expose no bash)", () => {

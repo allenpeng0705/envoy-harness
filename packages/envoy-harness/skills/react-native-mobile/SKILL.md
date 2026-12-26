@@ -8,7 +8,7 @@ when-to-use: When working on a React Native / Expo app, debugging native UI on S
 
 ## Prerequisites
 
-- `--permission-preset mobile` (unlocks `device_*` + SDK/Simulator writable roots).
+- `device_*` tools are available by default. The first device tool call expands SDK/Simulator writable roots.
 - Start Metro in a background job (`npx react-native start` or `npx expo start`) — do not hold the agent turn on the packager.
 
 ## Standard loop

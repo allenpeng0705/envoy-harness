@@ -2,8 +2,7 @@
  * @envoymesh/envoy-harness — built-in tools.
  *
  * Coding core is always registered. Browser / mobile packs are
- * registered by hosts only when unlocked (webdev / mobile preset,
- * danger-full-access, or ENVOY_WEB_TOOLS / ENVOY_MOBILE_TOOLS).
+ * registered on the default host catalog so the model can select them.
  */
 
 export { readFileTool } from "./read-file.js";
@@ -64,7 +63,7 @@ import { writeTool } from "./write.js";
 
 /**
  * Default coding surface (no browser/mobile). Prefer this for hosts
- * and hermetic tests; unlock domain packs separately.
+ * and hermetic tests; register domain packs separately.
  */
 export const CODING_BUILTIN_TOOLS = [
   readFileTool,
@@ -78,8 +77,8 @@ export const CODING_BUILTIN_TOOLS = [
 ] as const;
 
 /**
- * Alias of the coding core. Domain packs are not included — register
- * via `registerDomainBuiltinTools` when unlocked.
+ * Alias of the coding core. Domain packs are registered separately
+ * via `registerDomainBuiltinTools` on the default host catalog.
  */
 export const BUILTIN_TOOLS = CODING_BUILTIN_TOOLS;
 

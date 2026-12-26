@@ -8,8 +8,8 @@ when-to-use: When working on a Vite React project (vite.config), fixing UI bugs 
 
 ## Prerequisites
 
-- Use `--permission-preset webdev` (or `/preset webdev`) so Vite/Next caches and Oasis browser tools are allowed.
-- Install Oasis once: `npm i @oasiswww/browser`. Add `@oasiswww/playwright playwright-core` only when you need the Playwright compatibility tools. Chromium is not used.
+- Oasis / browser tools are available by default. The first browser tool call expands Vite/Next cache roots and network access.
+- Oasis ships with envoy-harness (`@oasiswww/browser`). Add `@oasiswww/playwright playwright-core` only when you need the Playwright compatibility tools. Chromium is not used.
 - Long `npm run dev` / builds: prefer `bash` with background jobs / `job_*` / PTY — do not block the turn on the dev server.
 
 ## Standard loop

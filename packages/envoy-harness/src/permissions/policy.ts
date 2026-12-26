@@ -53,15 +53,15 @@ export function policyFromMode(
   };
 }
 
-/** True when a root unlocks domain tools (browser_* / device_*). */
+/** True when a root is a webdev/mobile domain cache or SDK path. */
 export function isDomainGatedWritableRoot(root: string): boolean {
   return isWebdevWritableRoot(root) || isMobileWritableRoot(root);
 }
 
 /**
  * Plan/review force `mode: read-only` so project writes stay blocked, but
- * keep webdev/mobile domain roots (and their network bit) so gated tools
- * remain unlocked under those presets.
+ * keep webdev/mobile domain roots (and their network bit) so browser and
+ * device tools can still write caches while planning.
  */
 export function readOnlyPolicyPreservingDomainRoots(
   live: SandboxPolicy,

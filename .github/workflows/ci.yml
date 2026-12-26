@@ -28,6 +28,9 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      - name: Oasis is the newest published browser
+        run: node scripts/check-oasis-latest.mjs
+
       - name: Module-size lint (Codex LOC rule)
         run: node scripts/check-module-size.mjs packages/envoy-harness/src packages/envoy-harness-adapter/src packages/envoy-harness-tui/src packages/envoy-harness-client/src packages/envoy-harness-cordis/src packages/envoy-harness-peer/src packages/envoy-process/src packages/envoy-harness-web/src
 

@@ -63,7 +63,7 @@ describe("mobile permission preset", () => {
         networkAccess: false,
         writableRoots: ["/Users/dev/build"],
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(isMobileWritableRoot("/tmp/app/android/app/build")).toBe(true);
     expect(isMobileWritableRoot("/x/Library/Developer/CoreSimulator")).toBe(
       true,

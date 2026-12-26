@@ -54,7 +54,7 @@ Exports include:
 | Skill id | Tools | Peer capability | Preset on worker |
 |---|---|---|---|
 | `device-debug` | `device_*` (+ `read_file` / `bash`) | `device-worker` | `mobile` |
-| `browser-debug` | `browser_*` (+ `read_file` / `bash`) | `browser-worker` | `webdev` |
+| `browser-debug` | `oasis_*` / `browser_*` (+ `read_file` / `bash`) | `browser-worker` | `webdev` |
 
 Advertise with `envoy-peer serve --device-worker` or `--browser-worker`
 (see peer README). Details:

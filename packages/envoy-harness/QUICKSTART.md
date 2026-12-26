@@ -161,8 +161,8 @@ One control expands sandbox + approval + auto-run (and domain roots):
 | `safe` | read-only | unless-trusted | always-confirm | — |
 | `ask-all` | workspace-write | on-request | always-confirm | — |
 | `approve-all` | danger-full-access | never | off | — |
-| `mobile` | workspace-write | on-request | safe-only | `device_*` (Simulator/SDK roots) |
-| `webdev` | workspace-write | on-request | safe-only | `browser_*` (Vite/Next caches; Oasis) |
+| `mobile` | workspace-write | on-request | safe-only | Simulator/SDK roots + network (`device_*` is already on the catalog) |
+| `webdev` | workspace-write | on-request | safe-only | Vite/Next caches + network (`browser_*` / Oasis is already on the catalog) |
 
 ```sh
 envoy-harness --permission-preset mobile --repl …

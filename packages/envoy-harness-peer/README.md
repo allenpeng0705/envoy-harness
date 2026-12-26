@@ -49,7 +49,7 @@ On another machine, replace `127.0.0.1` with the peer’s LAN or public IP.
 | `--verify-after-execute` | off | Run verify after each submit |
 | `--advertise` | off | Publish mDNS / DNS-SD (`_envoy-harness._tcp.local`) |
 | `--device-worker` | off | Advertise capability `device-worker` (mobile `device_*` host) |
-| `--browser-worker` | off | Advertise capability `browser-worker` (Oasis `browser_*` host) |
+| `--browser-worker` | off | Advertise capability `browser-worker` (Oasis `oasis_*` / `browser_*` host) |
 | `--capability <tag>` | — | Extra capability tag (repeatable) |
 
 ```sh

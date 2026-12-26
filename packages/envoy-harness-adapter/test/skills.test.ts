@@ -119,8 +119,10 @@ describe("getToolsForSkill", () => {
     expect(getToolsForSkill("peer-cluster")).toEqual(["peers"]);
   });
 
-  it("browser-debug exposes browser_* + read_file + bash", () => {
+  it("browser-debug exposes oasis_* / browser_* + read_file + bash", () => {
     const tools = getToolsForSkill("browser-debug");
+    expect(tools).toContain("oasis_native");
+    expect(tools).toContain("oasis_browser");
     expect(tools).toContain("browser_navigate");
     expect(tools).toContain("browser_screenshot");
     expect(tools).toContain("read_file");

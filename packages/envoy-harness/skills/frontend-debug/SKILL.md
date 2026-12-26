@@ -8,8 +8,8 @@ when-to-use: When debugging any local web UI (Vite, Next, CRA, static HTML, Stor
 
 ## Prerequisites
 
-- `--permission-preset webdev` (or `/preset webdev`) / `ENVOY_WEB_TOOLS=1`.
-- Oasis installed for `oasis_native` (`@oasiswww/browser`). Add `@oasiswww/playwright` and `playwright-core` when using `browser_*` or `oasis_browser`.
+- Oasis / browser tools are on the default catalog; the model selects them. The `webdev` preset is optional if you want network and frontend caches expanded at session start.
+- Oasis ships with envoy-harness for `oasis_native` (`@oasiswww/browser`). Add `@oasiswww/playwright` and `playwright-core` when using `browser_*` or `oasis_browser`.
 - Dev servers and builds run as **background jobs**.
 
 ## Standard loop

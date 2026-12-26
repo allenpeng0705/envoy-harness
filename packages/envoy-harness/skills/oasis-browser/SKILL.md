@@ -6,7 +6,7 @@ when-to-use: "Before calling oasis_native, oasis_print, oasis_browser, or browse
 
 # Oasis browser
 
-Enable `--permission-preset webdev` (or `ENVOY_WEB_TOOLS=1`) so `oasis_*` and `browser_*` tools are available. Chromium is not used.
+`oasis_*` and `browser_*` are on the default catalog; select them when the task needs a browser. Chromium is not used.
 
 Use this skill before calling `oasis_native`, `oasis_print`, `oasis_browser`, or `browser_*`. Oasis is a pre-alpha JavaScript browser engine that runs inside Node.js without Chromium. Harness exposes native `oasis serve` CDP, the Oasis SDK print worker, and a Playwright compatibility client.
 
