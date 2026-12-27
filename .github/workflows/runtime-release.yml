@@ -1,0 +1,65 @@
+name: Browser runtime release
+
+on:
+  push:
+    tags:
+      - "runtime-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: darwin
+            arch: arm64
+          - os: windows-latest
+            platform: win32
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install zstd (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install zstandard -y --no-progress
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install
+      - run: pnpm run build
+      - name: Build runtime pack
+        run: node scripts/build-runtime-pack.mjs --out dist/runtime-pack
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-runtime-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/runtime-pack/*
+
+  release:
+    needs: pack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Merge release assets
+        run: |
+          mkdir -p release
+          find artifacts -type f \( -name '*.tar' -o -name '*.tar.zst' -o -name '*.tar.gz' \) -exec cp {} release/ \;
+          node scripts/merge-runtime-release-manifest.mjs artifacts release/manifest.json
+          ls -la release
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true
