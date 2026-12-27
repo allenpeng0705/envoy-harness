@@ -28,6 +28,8 @@
  *
  * Usage: `node scripts/build-workspace.mjs` (or `pnpm run build`).
  * `--graph` prints the derived graph and order without building.
+ * `--until <@envoymesh/pkg>` stops after the level that builds that package
+ *    (EnvoyHome / EnvoyCoder embed only need `@envoymesh/envoy-harness`).
  */
 
 import { execFileSync } from "node:child_process";
@@ -236,9 +238,22 @@ export function topoLevels(nodes) {
   return levels;
 }
 
+function parseUntilArg(argv) {
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--until" && argv[i + 1]) return argv[i + 1].trim();
+    if (argv[i].startsWith("--until=")) return argv[i].slice("--until=".length).trim();
+  }
+  return (process.env.HARNESS_BUILD_UNTIL ?? "").trim();
+}
+
 function main() {
+  const until = parseUntilArg(process.argv.slice(2));
   const packages = listPackages();
   const known = new Set(packages.map((p) => p.name));
+  if (until && !known.has(until)) {
+    process.stderr.write(`[build] --until ${JSON.stringify(until)} is not a workspace package\n`);
+    process.exit(1);
+  }
   const nodes = packages.map((p) => ({ ...p, deps: referencesOf(p, known) }));
 
   let levels;
@@ -290,6 +305,10 @@ function main() {
         `\n[build] failed in level ${index + 1}: ${level.join(", ")}\n`,
       );
       process.exit(1);
+    }
+    if (until && level.includes(until)) {
+      process.stdout.write(`\n[build] stopped after ${until} (--until embed scope)\n`);
+      return;
     }
   }
   process.stdout.write("\n[build] all workspace packages built\n");
